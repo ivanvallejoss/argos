@@ -15,7 +15,11 @@ import (
 	"time"
 )
 
-const cadaLecturaGatus = 30 * time.Second
+const (
+	cadaLecturaGatus          = 30 * time.Second
+	esperaDisponibilidad      = 5 * time.Second // reintento hasta la primera lectura buena de estados
+	cadaLecturaDisponibilidad = 5 * time.Minute
+)
 
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
@@ -43,6 +47,7 @@ func correr(log *slog.Logger) error {
 
 	a := nuevaApp(nuevoClienteGatus(gatusURL), version, log)
 	go a.leerCadaTanto(ctx, cadaLecturaGatus)
+	go a.leerDisponibilidadCadaTanto(ctx, esperaDisponibilidad, cadaLecturaDisponibilidad)
 
 	srv := &http.Server{
 		Addr:              escucha,

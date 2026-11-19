@@ -1,1 +1,4 @@
 bin/
+local.mk
+# binario que deja `go build` si se corre dentro de servicio/
+/servicio/argos

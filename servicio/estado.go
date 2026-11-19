@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -42,6 +43,10 @@ type lectura struct {
 	endpoints   []gatusEndpoint
 	gatusFallo  bool // el último pedido a Gatus no funcionó
 	leidaAlguna bool // hubo al menos una lectura buena desde que arrancó
+
+	// Disponibilidad de 7 días por clave de Gatus (0 a 1). Se lee aparte, cada
+	// 5 minutos, y se suma al armar la respuesta.
+	disponibilidad map[string]float64
 }
 
 // Respuesta es el contrato con la página: estados ya resueltos, sin datos
@@ -65,6 +70,9 @@ type Tarjeta struct {
 	Detalle   string `json:"detalle"`
 	HaceS     int    `json:"hace_s"`    // segundos desde la última medición; -1 si no hay
 	Historial []bool `json:"historial"` // de la más vieja a la más nueva
+	// Porcentaje de chequeos exitosos en 7 días, truncado a un decimal para que
+	// 99,96% no se muestre como 100%. Ausente si Gatus no lo dio.
+	Disponibilidad7d *float64 `json:"disponibilidad_7d,omitempty"`
 }
 
 const nombreNotebook = "Notebook"
@@ -99,7 +107,11 @@ func calcular(l lectura, ahora time.Time, r reglas) Respuesta {
 	})
 	tarjetas := make([]Tarjeta, 0, len(sistemas)+1)
 	for _, ep := range sistemas {
-		tarjetas = append(tarjetas, tarjetaSistema(ep, internet, ahora, r))
+		t := tarjetaSistema(ep, internet, ahora, r)
+		if v, ok := l.disponibilidad[ep.Clave]; ok {
+			t.Disponibilidad7d = porcentajeTruncado(v)
+		}
+		tarjetas = append(tarjetas, t)
 	}
 	tarjetas = append(tarjetas, tarjetaNotebook(l, mide, ultimaMedicion, ahora))
 
@@ -262,4 +274,11 @@ func historial(rs []gatusResultado, max int) []bool {
 		h[i] = r.Exito
 	}
 	return h
+}
+
+// porcentajeTruncado pasa una fracción (0 a 1) a porcentaje con un decimal,
+// siempre hacia abajo.
+func porcentajeTruncado(fraccion float64) *float64 {
+	v := math.Floor(fraccion*1000+1e-9) / 10
+	return &v
 }

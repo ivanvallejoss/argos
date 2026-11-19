@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
-// Solo los campos de la API de Gatus que usa el panel.
-// Formato: GET /api/v1/endpoints/statuses (Gatus v5).
+// Solo los campos de la API de Gatus que usa el panel (Gatus v5):
+//   GET /api/v1/endpoints/statuses             → estados y últimos resultados
+//   GET /api/v1/endpoints/{clave}/uptimes/7d   → disponibilidad, de 0 a 1 en texto plano
 
 type gatusResultado struct {
 	HTTPStatus int       `json:"status"`   // 0 si no hubo respuesta HTTP (ping, DNS, sin conexión)
@@ -25,6 +28,7 @@ type gatusResultado struct {
 type gatusEndpoint struct {
 	Nombre     string           `json:"name"`
 	Grupo      string           `json:"group"`
+	Clave      string           `json:"key"` // grupo y nombre normalizados por Gatus; se usa para pedir la disponibilidad
 	Resultados []gatusResultado `json:"results"`
 }
 
@@ -57,4 +61,30 @@ func (c *clienteGatus) estados(ctx context.Context, porEndpoint int) ([]gatusEnd
 		return nil, fmt.Errorf("json de gatus: %w", err)
 	}
 	return endpoints, nil
+}
+
+// disponibilidad pide la fracción de chequeos exitosos de un período ("7d").
+func (c *clienteGatus) disponibilidad(ctx context.Context, clave, periodo string) (float64, error) {
+	u := c.base + "/api/v1/endpoints/" + url.PathEscape(clave) + "/uptimes/" + periodo
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("gatus respondió %d para la disponibilidad de %s", resp.StatusCode, clave)
+	}
+	cuerpo, err := io.ReadAll(io.LimitReader(resp.Body, 64))
+	if err != nil {
+		return 0, err
+	}
+	v, err := strconv.ParseFloat(strings.TrimSpace(string(cuerpo)), 64)
+	if err != nil || v < 0 || v > 1 {
+		return 0, fmt.Errorf("disponibilidad inválida para %s: %q", clave, cuerpo)
+	}
+	return v, nil
 }

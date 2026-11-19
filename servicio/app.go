@@ -15,19 +15,23 @@ type app struct {
 	log     *slog.Logger
 	reloj   func() time.Time
 
-	ultima atomic.Pointer[lectura]
+	ultima      atomic.Pointer[lectura]
+	disponibles atomic.Pointer[map[string]float64]
 }
 
 func nuevaApp(g *clienteGatus, version string, log *slog.Logger) *app {
 	a := &app{gatus: g, reglas: reglasPorDefecto, version: version, log: log, reloj: time.Now}
 	a.ultima.Store(&lectura{})
+	a.disponibles.Store(&map[string]float64{})
 	return a
 }
 
 // respuesta calcula el estado en el momento del pedido, así las edades
 // ("hace 40 s") salen del reloj de la notebook y no del de la tablet.
 func (a *app) respuesta() Respuesta {
-	r := calcular(*a.ultima.Load(), a.reloj(), a.reglas)
+	l := *a.ultima.Load()
+	l.disponibilidad = *a.disponibles.Load()
+	r := calcular(l, a.reloj(), a.reglas)
 	r.Version = a.version
 	return r
 }
@@ -65,6 +69,61 @@ func (a *app) leerCadaTanto(ctx context.Context, cada time.Duration) {
 			return
 		case <-t.C:
 			a.leer(ctx)
+		}
+	}
+}
+
+// leerDisponibilidad pide la disponibilidad de 7 días de cada sistema. Si
+// falla para alguno, conserva el valor anterior: cambia despacio y no vale la
+// pena que la tarjeta parpadee.
+func (a *app) leerDisponibilidad(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	anteriores := *a.disponibles.Load()
+	nuevas := make(map[string]float64)
+	var errPrimero error
+	for _, ep := range a.ultima.Load().endpoints {
+		if ep.Grupo != grupoSistemas || ep.Clave == "" {
+			continue
+		}
+		v, err := a.gatus.disponibilidad(ctx, ep.Clave, "7d")
+		if err != nil {
+			if errPrimero == nil {
+				errPrimero = err
+			}
+			if previo, ok := anteriores[ep.Clave]; ok {
+				nuevas[ep.Clave] = previo
+			}
+			continue
+		}
+		nuevas[ep.Clave] = v
+	}
+	if errPrimero != nil {
+		a.log.Debug("no se pudo leer alguna disponibilidad", "error", errPrimero)
+	}
+	a.disponibles.Store(&nuevas)
+}
+
+// leerDisponibilidadCadaTanto espera la primera lectura buena de estados (sin
+// ella no hay claves que pedir; al arrancar la notebook, Gatus tarda un poco en
+// responder) y después pide la disponibilidad cada `cada`.
+func (a *app) leerDisponibilidadCadaTanto(ctx context.Context, espera, cada time.Duration) {
+	for !a.ultima.Load().leidaAlguna {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(espera):
+		}
+	}
+	a.leerDisponibilidad(ctx)
+	t := time.NewTicker(cada)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			a.leerDisponibilidad(ctx)
 		}
 	}
 }

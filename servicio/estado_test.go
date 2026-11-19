@@ -209,3 +209,34 @@ func TestHistorialRecortado(t *testing.T) {
 		t.Fatalf("historial de %d", len(h))
 	}
 }
+
+func TestDisponibilidadEnLaTarjeta(t *testing.T) {
+	eps := append(controlesOK(),
+		gatusEndpoint{Grupo: grupoSistemas, Nombre: "Bricka", Clave: "sistemas_bricka", Resultados: serie(5*time.Second, true)},
+		gatusEndpoint{Grupo: grupoSistemas, Nombre: "VPS", Clave: "sistemas_vps", Resultados: serie(5*time.Second, true)},
+		gatusEndpoint{Grupo: grupoSistemas, Nombre: "ivanvallejos.dev", Clave: "sistemas_ivanvallejos-dev", Resultados: serie(5*time.Second, true)},
+	)
+	l := leida(eps...)
+	// 99,96% no se redondea a 100: se trunca a 99,9.
+	l.disponibilidad = map[string]float64{"sistemas_bricka": 0.998611, "sistemas_vps": 1, "sistemas_ivanvallejos-dev": 0.9996}
+	r := calcular(l, ahoraPrueba, reglasPorDefecto)
+
+	casos := map[string]float64{"Bricka": 99.8, "VPS": 100, "ivanvallejos.dev": 99.9}
+	for nombre, quiero := range casos {
+		c := tarjeta(t, r, nombre)
+		if c.Disponibilidad7d == nil || *c.Disponibilidad7d != quiero {
+			t.Errorf("%s: disponibilidad = %v, quiero %v", nombre, c.Disponibilidad7d, quiero)
+		}
+	}
+	if n := tarjeta(t, r, "Notebook"); n.Disponibilidad7d != nil {
+		t.Fatalf("la notebook no tiene disponibilidad: %+v", n)
+	}
+}
+
+func TestSinDisponibilidadNoSeInventa(t *testing.T) {
+	eps := append(controlesOK(), gatusEndpoint{Grupo: grupoSistemas, Nombre: "VPS", Clave: "sistemas_vps", Resultados: serie(5*time.Second, true)})
+	r := calcular(leida(eps...), ahoraPrueba, reglasPorDefecto)
+	if c := tarjeta(t, r, "VPS"); c.Disponibilidad7d != nil {
+		t.Fatalf("vps = %+v", c)
+	}
+}

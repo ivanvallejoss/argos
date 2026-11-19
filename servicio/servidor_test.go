@@ -134,3 +134,105 @@ func TestArchivosDeLaPagina(t *testing.T) {
 		}
 	}
 }
+
+func TestLeeLaDisponibilidadDeCadaSistema(t *testing.T) {
+	ahora := time.Now().UTC().Format(time.RFC3339)
+	estados := `[
+	 {"name":"DNS de Google","group":"control","key":"control_dns-de-google","results":[{"duration":20000000,"success":true,"timestamp":"` + ahora + `"}]},
+	 {"name":"Bricka","group":"sistemas","key":"sistemas_bricka","results":[{"status":200,"duration":300000000,"success":true,"timestamp":"` + ahora + `"}]},
+	 {"name":"VPS","group":"sistemas","key":"sistemas_vps","results":[{"duration":40000000,"success":true,"timestamp":"` + ahora + `"}]}
+	]`
+	var pedidos []string
+	gatus := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/endpoints/statuses":
+			io.WriteString(w, estados)
+		case "/api/v1/endpoints/sistemas_bricka/uptimes/7d":
+			pedidos = append(pedidos, r.URL.Path)
+			io.WriteString(w, "0.998611")
+		default:
+			// El VPS (y el control) no tienen disponibilidad: Gatus devuelve 404.
+			pedidos = append(pedidos, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer gatus.Close()
+	s, a := servidorDePrueba(t, gatus.URL)
+	a.leer(context.Background())
+	a.leerDisponibilidad(context.Background())
+
+	for _, p := range pedidos {
+		if strings.Contains(p, "control_") {
+			t.Fatalf("pidió disponibilidad de un control: %s", p)
+		}
+	}
+	resp, err := http.Get(s.URL + "/api/estado")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var r Respuesta
+	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range r.Sistemas {
+		switch c.Nombre {
+		case "Bricka":
+			if c.Disponibilidad7d == nil || *c.Disponibilidad7d != 99.8 {
+				t.Fatalf("bricka = %+v", c)
+			}
+		case "VPS", "Notebook":
+			if c.Disponibilidad7d != nil {
+				t.Fatalf("%s no debería tener disponibilidad: %+v", c.Nombre, c)
+			}
+		}
+	}
+
+	// Si después falla, se conserva el valor anterior.
+	gatus.Close()
+	a.leerDisponibilidad(context.Background())
+	if v := (*a.disponibles.Load())["sistemas_bricka"]; v != 0.998611 {
+		t.Fatalf("no conservó la disponibilidad anterior: %v", v)
+	}
+}
+
+func TestDisponibilidadInvalidaEsError(t *testing.T) {
+	for _, cuerpo := range []string{"1.5", "-0.1", "no es un número", ""} {
+		gatus := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, cuerpo)
+		}))
+		if _, err := nuevoClienteGatus(gatus.URL).disponibilidad(context.Background(), "sistemas_vps", "7d"); err == nil {
+			t.Errorf("%q debería ser error", cuerpo)
+		}
+		gatus.Close()
+	}
+}
+
+func TestDisponibilidadEsperaLaPrimeraLecturaDeGatus(t *testing.T) {
+	ahora := time.Now().UTC().Format(time.RFC3339)
+	gatus := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/uptimes/7d") {
+			io.WriteString(w, "1.000000")
+			return
+		}
+		io.WriteString(w, `[{"name":"VPS","group":"sistemas","key":"sistemas_vps","results":[{"duration":1,"success":true,"timestamp":"`+ahora+`"}]}]`)
+	}))
+	defer gatus.Close()
+	_, a := servidorDePrueba(t, gatus.URL)
+
+	ctx, cancelar := context.WithCancel(context.Background())
+	defer cancelar()
+	// Arranca antes de que haya estados, como cuando la notebook bootea.
+	go a.leerDisponibilidadCadaTanto(ctx, 10*time.Millisecond, time.Hour)
+	time.Sleep(50 * time.Millisecond)
+	a.leer(context.Background())
+
+	limite := time.Now().Add(2 * time.Second)
+	for time.Now().Before(limite) {
+		if _, ok := (*a.disponibles.Load())["sistemas_vps"]; ok {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("no pidió la disponibilidad después de la primera lectura")
+}

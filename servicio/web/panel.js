@@ -52,6 +52,18 @@
     return `hace ${Math.floor(minutos / 60)} h`;
   }
 
+  // "hace menos de 1 min · 99,8% en 7 días"
+  function lineaHace(s) {
+    const partes = [];
+    const cuando = hace(s.hace_s);
+    if (cuando) partes.push(cuando);
+    if (typeof s.disponibilidad_7d === 'number') {
+      const porcentaje = s.disponibilidad_7d.toLocaleString('es-AR', { maximumFractionDigits: 1 });
+      partes.push(`${porcentaje}% en 7 días`);
+    }
+    return partes.join(' · ');
+  }
+
   function nodo(etiqueta, clase, texto = '') {
     const el = document.createElement(etiqueta);
     el.className = clase;
@@ -107,7 +119,7 @@
     ponerEstado(t.raiz, s.estado);
     poner(t.estado, TEXTO_ESTADO[s.estado] || s.estado);
     poner(t.detalle, s.detalle);
-    poner(t.hace, hace(s.hace_s));
+    poner(t.hace, lineaHace(s));
     t.historial.hidden = s.historial.length === 0; // la notebook no tiene historial propio
     pintarHistorial(t.historial, s.historial.slice(-CASILLAS_HISTORIAL));
   }
