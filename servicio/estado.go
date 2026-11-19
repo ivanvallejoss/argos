@@ -79,7 +79,7 @@ const nombreNotebook = "Notebook"
 
 // calcular arma la respuesta para la página a partir de la última lectura.
 func calcular(l lectura, ahora time.Time, r reglas) Respuesta {
-	var sistemas, controles []gatusEndpoint
+	var sistemas, controles, dominios []gatusEndpoint
 	ultimaMedicion := time.Time{}
 	for _, ep := range l.endpoints {
 		ep.Resultados = ordenados(ep.Resultados)
@@ -91,6 +91,8 @@ func calcular(l lectura, ahora time.Time, r reglas) Respuesta {
 			sistemas = append(sistemas, ep)
 		case grupoControl:
 			controles = append(controles, ep)
+		case grupoDominios:
+			dominios = append(dominios, ep)
 		}
 	}
 
@@ -116,7 +118,7 @@ func calcular(l lectura, ahora time.Time, r reglas) Respuesta {
 	tarjetas = append(tarjetas, tarjetaNotebook(l, mide, ultimaMedicion, ahora))
 
 	return Respuesta{
-		General:  estadoGeneral(l, mide, internet, tarjetas),
+		General:  estadoGeneral(l, mide, internet, tarjetas, avisosDeDominios(dominios, ahora)),
 		Internet: internet,
 		Sistemas: tarjetas,
 	}
@@ -206,7 +208,7 @@ func motivoNoMide(l lectura) string {
 	return "Gatus no está midiendo"
 }
 
-func estadoGeneral(l lectura, mide bool, internet Estado, tarjetas []Tarjeta) General {
+func estadoGeneral(l lectura, mide bool, internet Estado, tarjetas []Tarjeta, dominios []avisoDominio) General {
 	if !mide {
 		return General{EstadoNoMide, "La notebook no está midiendo", motivoNoMide(l)}
 	}
@@ -238,6 +240,9 @@ func estadoGeneral(l lectura, mide bool, internet Estado, tarjetas []Tarjeta) Ge
 		return General{EstadoCaido, "Caído: " + strings.Join(caidos, ", "), detalle}
 	case len(fallando) > 0:
 		return General{EstadoFallando, "Con fallas: " + strings.Join(fallando, ", "), "Confirmando con las próximas mediciones"}
+	case len(dominios) > 0:
+		// Debajo de los sistemas: un dominio por vencer da días de margen.
+		return generalDominios(dominios)
 	case conDato == 0:
 		return General{EstadoSinDato, "Esperando mediciones", ""}
 	}

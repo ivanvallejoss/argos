@@ -21,8 +21,15 @@ type gatusResultado struct {
 	Duracion   int64     `json:"duration"` // nanosegundos
 	Exito      bool      `json:"success"`
 	Momento    time.Time `json:"timestamp"`
-	// Gatus también manda "errors" con hostnames e IPs: a propósito no se leen,
-	// para que nunca lleguen a la tablet.
+	// "errors" trae hostnames e IPs: argos solo mira si hubo alguno, y ni ese
+	// texto ni el de las condiciones salen nunca hacia la página.
+	Errores     []string         `json:"errors"`
+	Condiciones []gatusCondicion `json:"conditionResults"`
+}
+
+type gatusCondicion struct {
+	Condicion string `json:"condition"` // si falló, con el valor resuelto: "[STATUS] (503) == 200"
+	Exito     bool   `json:"success"`
 }
 
 type gatusEndpoint struct {

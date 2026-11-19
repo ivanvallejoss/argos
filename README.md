@@ -56,6 +56,11 @@ Gatus agrupa los chequeos, y argos entiende dos grupos:
   casa" y no da los sistemas por caídos. Conviene que sean de dos proveedores distintos y que ninguno comparta
   infraestructura con tus sistemas (por ejemplo, no usar Cloudflare de control si tus sitios están detrás de
   Cloudflare).
+- **`dominios`:** vencimiento de dominios con `[DOMAIN_EXPIRATION]`, cada 24 horas (Gatus no permite menos de 5
+  minutos para esta condición, ni correr a una hora fija). No tienen tarjeta: aparecen en el cartel general solo
+  cuando el chequeo falla. Va el dominio registrado, sin subdominios, porque Gatus le pregunta al registro por el
+  nombre exacto de la URL. Conviene que el chequeo tenga el mismo nombre que el sistema, porque así aparece en el
+  cartel.
 
 No uses `connectivity` de Gatus: cuando detecta que no hay internet saltea todas las mediciones, y el panel no
 podría distinguir "sin internet" de "Gatus trabado".
@@ -232,8 +237,10 @@ Cartel general, en orden de prioridad:
 1. **Sin conexión con la notebook**: la pantalla falló 2 pedidos seguidos. Lo decide la página.
 2. **La notebook no está midiendo**: Gatus no responde, o su última medición tiene más de 3 minutos.
 3. **Se cortó internet en casa**: fallaron todos los controles. Los sistemas pasan a "Sin dato".
-4. **Caído: …** / **Con fallas: …**
-5. **Todo funciona**
+4. **Caído: …** / **Con fallas: …** de los sistemas.
+5. **Con fallas: dominio de …**, con los días que faltan. Si la consulta al registro no se pudo hacer (por ejemplo,
+   en un corte de internet), no se muestra como aviso: se vuelve a consultar en 24 horas.
+6. **Todo funciona**
 
 Movimiento: transiciones de color de 0,3 s solo cuando cambia un estado, y tres parpadeos del texto al pasar a
 "Caído", siempre activos. La única animación constante (el punto del pie) corre solo durante 2,5 minutos después de
