@@ -3,7 +3,7 @@
 Panel de monitoreo para una pantalla fija (una tablet vieja alcanza): muestra si tus sistemas funcionan y distingue
 "se cayó un sistema" de "se cortó internet en casa" y de "no llego al servidor que mide".
 
-Este README explica cómo está pensado y cómo replicarlo. El porqué de cada decisión va a estar en `docs/`.
+Este README explica cómo está pensado y cómo replicarlo. El porqué de cada decisión está en `docs/decisiones.md`, y lo que pasó en el camino, en `docs/bitacora.md`.
 La página llama "Notebook" al servidor de la casa que mide.
 
 ```
@@ -35,7 +35,7 @@ servidor de la casa                                   tailscale serve (HTTPS)
 | `deploy/gatus.env.ejemplo` | Valores que no van al repo (IPs, direcciones). Va a `/etc/gatus/gatus.env`. |
 | `servicio/` | argos, con la página embebida en `servicio/web/`. |
 | `Makefile` | Probar, compilar y desplegar desde la máquina de desarrollo. |
-| `docs/` | Bitácora y decisiones del proyecto (en preparación). |
+| `docs/` | `bitacora.md` (lo que pasó, por fecha) y `decisiones.md` (qué se decidió y por qué). |
 
 ## Requisitos
 
