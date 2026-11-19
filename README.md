@@ -147,12 +147,16 @@ Prueba para `tests` (junto a la que ya le niega SSH):
 
    ```sh
    pkg install curl netcat-openbsd
-   curl -sk -o /dev/null -w '%{http_code}\n' https://<IP Tailscale notebook>/   # 200
+   curl -s -o /dev/null -w '%{http_code}\n' --max-time 10 \
+     --resolve hp-g4-vallejos.<tailnet>.ts.net:443:<IP Tailscale notebook> \
+     https://hp-g4-vallejos.<tailnet>.ts.net/                                   # 200
    nc -zvw3 <IP Tailscale notebook> 22                                          # tiene que fallar
    nc -zvw3 <IP Tailscale VPS> 22                                               # tiene que fallar
    ```
 
-   `-k` solo para esta prueba: el certificado es para el nombre, no para la IP.
+   `--resolve` conecta a la IP sin pasar por el DNS, pero manda el nombre del sitio en el saludo TLS (SNI).
+   No sirve pedir `https://<IP>/` directo, ni siquiera con `-k`: sin ese nombre, `tailscale serve` no sabe qué
+   certificado presentar, corta el saludo y curl devuelve `000`.
 5. **Corte de internet.** Desconectá la WAN del MikroTik unos 3 minutos. En uno o dos minutos el panel tiene que
    pasar a "Se cortó internet en casa", y la tablet tiene que seguir llegando a la notebook por la red local.
 6. **Batería y animaciones.** Mismo brillo, batería cerca del 100%, 20–30 minutos cada una, en una pestaña de
@@ -173,6 +177,10 @@ Tarjetas (una por chequeo del grupo `sistemas`, en orden alfabético, más la no
 | Con fallas | falló la última, todavía no son 3 seguidas (por ejemplo: lento, o un corte de un minuto) |
 | Caído | 3 fallas seguidas, unos 3 minutos |
 | Sin dato | no hay medición de los últimos 3 minutos, o se cortó internet en casa |
+
+La tarjeta de la Notebook no sale de un chequeo de Gatus (sería monitorearse a sí misma) y por eso no tiene
+historial. La arma argos: "Gatus al día" mientras Gatus tenga mediciones recientes, con la edad de la última; pasa a
+"Con fallas" si Gatus no responde o deja de medir.
 
 Cartel general, en orden de prioridad:
 

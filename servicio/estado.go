@@ -101,7 +101,7 @@ func calcular(l lectura, ahora time.Time, r reglas) Respuesta {
 	for _, ep := range sistemas {
 		tarjetas = append(tarjetas, tarjetaSistema(ep, internet, ahora, r))
 	}
-	tarjetas = append(tarjetas, tarjetaNotebook(l, mide))
+	tarjetas = append(tarjetas, tarjetaNotebook(l, mide, ultimaMedicion, ahora))
 
 	return Respuesta{
 		General:  estadoGeneral(l, mide, internet, tarjetas),
@@ -171,8 +171,14 @@ func tarjetaSistema(ep gatusEndpoint, internet Estado, ahora time.Time, r reglas
 	return t
 }
 
-func tarjetaNotebook(l lectura, mide bool) Tarjeta {
-	t := Tarjeta{Nombre: nombreNotebook, Estado: EstadoOK, Detalle: "Midiendo", HaceS: -1, Historial: []bool{}}
+// tarjetaNotebook no sale de un chequeo de Gatus (sería monitorearse a sí
+// misma): la arma argos según si Gatus tiene mediciones recientes. "Hace"
+// muestra la edad de la última medición de Gatus, de cualquier chequeo.
+func tarjetaNotebook(l lectura, mide bool, ultimaMedicion, ahora time.Time) Tarjeta {
+	t := Tarjeta{Nombre: nombreNotebook, Estado: EstadoOK, Detalle: "Gatus al día", HaceS: -1, Historial: []bool{}}
+	if !ultimaMedicion.IsZero() {
+		t.HaceS = max(0, int(ahora.Sub(ultimaMedicion).Seconds()))
+	}
 	if !mide {
 		// La notebook responde (es la que arma esta respuesta), pero no mide.
 		t.Estado = EstadoFallando

@@ -79,7 +79,8 @@ func TestTodoFunciona(t *testing.T) {
 	if b.Detalle != "HTTP 200 · 180 ms" || b.HaceS != 15 || len(b.Historial) != 3 {
 		t.Fatalf("bricka = %+v", b)
 	}
-	if n := tarjeta(t, r, "Notebook"); n.Estado != EstadoOK {
+	// La última medición de Gatus es la del VPS, hace 5 s.
+	if n := tarjeta(t, r, "Notebook"); n.Estado != EstadoOK || n.Detalle != "Gatus al día" || n.HaceS != 5 || len(n.Historial) != 0 {
 		t.Fatalf("notebook = %+v", n)
 	}
 }
@@ -159,7 +160,8 @@ func TestMedicionesViejasEsNoMide(t *testing.T) {
 	if c := tarjeta(t, r, "VPS"); c.Estado != EstadoSinDato {
 		t.Fatalf("vps = %+v", c)
 	}
-	if c := tarjeta(t, r, "Notebook"); c.Estado != EstadoFallando || c.Detalle != "Gatus no está midiendo" {
+	// La última medición fue la del VPS, hace 4 minutos.
+	if c := tarjeta(t, r, "Notebook"); c.Estado != EstadoFallando || c.Detalle != "Gatus no está midiendo" || c.HaceS != 240 {
 		t.Fatalf("notebook = %+v", c)
 	}
 }
@@ -169,7 +171,7 @@ func TestGatusNuncaRespondio(t *testing.T) {
 	if r.General.Estado != EstadoNoMide || r.General.Detalle != "Gatus no responde" {
 		t.Fatalf("general = %+v", r.General)
 	}
-	if len(r.Sistemas) != 1 || r.Sistemas[0].Nombre != "Notebook" {
+	if len(r.Sistemas) != 1 || r.Sistemas[0].Nombre != "Notebook" || r.Sistemas[0].HaceS != -1 {
 		t.Fatalf("tarjetas = %+v", r.Sistemas)
 	}
 }
