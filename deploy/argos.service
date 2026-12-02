@@ -7,7 +7,10 @@ Wants=network-online.target gatus.service
 Type=simple
 ExecStart=/usr/local/bin/argos
 # Valores por defecto: escucha en 127.0.0.1:8081 y lee Gatus en 127.0.0.1:8080.
-# Para cambiarlos: systemctl edit argos → Environment=ARGOS_ESCUCHA=... / ARGOS_GATUS_URL=...
+# Recibe los avisos de Gatus en 127.0.0.1:8082 y le pide los envíos a bottero
+# en http://127.0.0.1:8095/send/alertas.
+# Para cambiarlos: systemctl edit argos → Environment=ARGOS_ESCUCHA=... /
+# ARGOS_GATUS_URL=... / ARGOS_AVISOS_ESCUCHA=... / ARGOS_BOTTERO_URL=...
 
 DynamicUser=yes
 Restart=on-failure
