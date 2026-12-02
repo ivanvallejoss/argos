@@ -8,19 +8,24 @@
 #   sistemas → una tarjeta por chequeo, en orden alfabético por nombre.
 #   control  → chequeos hacia afuera de casa. Si fallan todos, el panel muestra
 #              "Se cortó internet en casa" en vez de dar los sistemas por caídos.
-#   dominios → vencimiento de dominios, una vez por día. Sin tarjeta: aparecen en
-#              el cartel general solo cuando faltan menos de 15 días.
 #
 # Valores que no van al repo (/etc/gatus/gatus.env):
 #   VPS_IP      IP pública del VPS (está detrás de Cloudflare, mejor no publicarla)
-#   BRICKA_URL      dirección pública de Bricka, con https://
-#   BRICKA_DOMINIO  dominio registrado de Bricka, sin subdominio (es de un cliente)
+#   BRICKA_URL  dirección pública de Bricka, con https://
 #
 # A propósito NO se usa `connectivity` de Gatus: cuando detecta que no hay
 # internet saltea todas las mediciones, y el panel no podría distinguir
 # "sin internet" de "Gatus trabado".
 #
-# Avisos: en stand by hasta que bottero esté listo.
+# Avisos: Gatus no manda WhatsApp. Le avisa a argos cada caída y cada
+# recuperación, y argos decide qué le pide a bottero (retiene las caídas
+# durante un corte de internet en casa). La entrada de argos para esto es
+# 127.0.0.1:8082, aparte de la del panel.
+#   - Caído = 3 fallas seguidas, igual que en el panel. Recuperado = 2 éxitos.
+#   - Sin recordatorios mientras sigue caído (minimum-reminder-interval sin poner).
+#   - La descripción de una alerta no puede llevar comillas dobles ni barras
+#     invertidas: Gatus no arranca.
+#   - Los chequeos de control no llevan alerta: el corte lo avisa argos.
 
 web:
   address: 127.0.0.1
@@ -29,6 +34,18 @@ web:
 storage:
   type: sqlite
   path: /var/lib/gatus/gatus.db
+
+alerting:
+  custom:
+    url: "http://127.0.0.1:8082/aviso"
+    method: "POST"
+    headers:
+      Content-Type: "application/json"
+    body: '{"estado":"[ALERT_TRIGGERED_OR_RESOLVED]","nombre":"[ENDPOINT_NAME]","descripcion":"[ALERT_DESCRIPTION]"}'
+    default-alert:
+      send-on-resolved: true
+      failure-threshold: 3
+      success-threshold: 2
 
 endpoints:
   # --- Sistemas ---------------------------------------------------------------
@@ -40,6 +57,9 @@ endpoints:
     conditions:
       - "[STATUS] == 200"
       - "[RESPONSE_TIME] < 3000"
+    alerts:
+      - type: custom
+        description: "El sitio no responde bien o tarda más de 3 segundos"
 
   # Ping directo a la IP pública: no depende de Cloudflare ni del sitio.
   # Necesita la regla de ICMP desde la IP de casa en el firewall de Hetzner.
@@ -49,6 +69,9 @@ endpoints:
     interval: 60s
     conditions:
       - "[CONNECTED] == true"
+    alerts:
+      - type: custom
+        description: "El servidor no responde al ping"
 
   # Margen más amplio: el servidor está en Falkenstein.
   - name: Bricka
@@ -58,6 +81,9 @@ endpoints:
     conditions:
       - "[STATUS] == 200"
       - "[RESPONSE_TIME] < 5000"
+    alerts:
+      - type: custom
+        description: "No responde bien o tarda más de 5 segundos"
 
   # --- Control: ¿hay internet en casa? ----------------------------------------
   # Dos proveedores distintos y ninguno de Cloudflare (dos sistemas están detrás
@@ -83,25 +109,3 @@ endpoints:
       query-type: "A"
     conditions:
       - "[DNS_RCODE] == NOERROR"
-
-  # --- Dominios: vencimiento -------------------------------------------------
-  # Gatus le pregunta al registro por el nombre exacto de la URL, así que va el
-  # dominio registrado, sin subdominios. Primero consulta el vencimiento y
-  # después pide el sitio: si el sitio no responde, este chequeo igual sale bien.
-  # Gatus exige un intervalo de 5 minutos o más para esta condición; no corre a
-  # una hora fija, sino cada 24 h desde que arranca.
-  # El nombre de cada chequeo es el del sistema: así aparece en el cartel.
-
-  - name: ivanvallejos.dev
-    group: dominios
-    url: https://ivanvallejos.dev
-    interval: 24h
-    conditions:
-      - "[DOMAIN_EXPIRATION] > 360h"
-
-  - name: Bricka
-    group: dominios
-    url: https://${BRICKA_DOMINIO}
-    interval: 24h
-    conditions:
-      - "[DOMAIN_EXPIRATION] > 360h"
