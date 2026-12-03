@@ -89,6 +89,18 @@ endpoints:
       - type: custom
         description: "No responde bien o tarda más de 5 segundos"
 
+  # bottero corre en esta misma máquina. El chequeo solo abre y cierra una
+  # conexión con su conector: con el conector configurado, bottero escucha o
+  # está caído, así que equivale a "el servicio está corriendo". No dice si
+  # tiene conexión con WhatsApp.
+  # Sin alerta: el aviso de su caída tendría que salir por el propio bottero.
+  - name: bottero
+    group: sistemas
+    url: tcp://127.0.0.1:8095
+    interval: 60s
+    conditions:
+      - "[CONNECTED] == true"
+
   # --- Control: ¿hay internet en casa? ----------------------------------------
   # Dos proveedores distintos y ninguno de Cloudflare (dos sistemas están detrás
   # de Cloudflare). Cada consulta pide un nombre cuyo DNS es del mismo dueño,
