@@ -8,10 +8,13 @@
 #   sistemas → una tarjeta por chequeo, en orden alfabético por nombre.
 #   control  → chequeos hacia afuera de casa. Si fallan todos, el panel muestra
 #              "Se cortó internet en casa" en vez de dar los sistemas por caídos.
+#   dominios → vencimiento de dominios, una vez por día. Sin tarjeta: aparecen en
+#              el cartel general solo cuando faltan menos de 15 días.
 #
 # Valores que no van al repo (/etc/gatus/gatus.env):
 #   VPS_IP      IP pública del VPS (está detrás de Cloudflare, mejor no publicarla)
-#   BRICKA_URL  dirección pública de Bricka, con https://
+#   BRICKA_URL      dirección pública de Bricka, con https://
+#   BRICKA_DOMINIO  dominio registrado de Bricka, sin subdominio (es de un cliente)
 #
 # A propósito NO se usa `connectivity` de Gatus: cuando detecta que no hay
 # internet saltea todas las mediciones, y el panel no podría distinguir
@@ -25,7 +28,8 @@
 #   - Sin recordatorios mientras sigue caído (minimum-reminder-interval sin poner).
 #   - La descripción de una alerta no puede llevar comillas dobles ni barras
 #     invertidas: Gatus no arranca.
-#   - Los chequeos de control no llevan alerta: el corte lo avisa argos.
+#   - Los chequeos de control y de dominios no llevan alerta: el corte lo
+#     avisa argos, y los dominios solo se ven en el panel.
 
 web:
   address: 127.0.0.1
@@ -109,3 +113,25 @@ endpoints:
       query-type: "A"
     conditions:
       - "[DNS_RCODE] == NOERROR"
+
+  # --- Dominios: vencimiento -------------------------------------------------
+  # Gatus le pregunta al registro por el nombre exacto de la URL, así que va el
+  # dominio registrado, sin subdominios. Primero consulta el vencimiento y
+  # después pide el sitio: si el sitio no responde, este chequeo igual sale bien.
+  # Gatus exige un intervalo de 5 minutos o más para esta condición; no corre a
+  # una hora fija, sino cada 24 h desde que arranca.
+  # El nombre de cada chequeo es el del sistema: así aparece en el cartel.
+
+  - name: ivanvallejos.dev
+    group: dominios
+    url: https://ivanvallejos.dev
+    interval: 24h
+    conditions:
+      - "[DOMAIN_EXPIRATION] > 360h"
+
+  - name: Bricka
+    group: dominios
+    url: https://${BRICKA_DOMINIO}
+    interval: 24h
+    conditions:
+      - "[DOMAIN_EXPIRATION] > 360h"
