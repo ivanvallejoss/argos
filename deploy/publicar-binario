@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# publicar-binario — plantilla de deploy "binario compilado en el runner".
+#
+# No se corre a mano: lo dispara una llave SSH restringida. En ~/.ssh/authorized_keys de ivan:
+#
+#   restrict,command="/usr/bin/sudo -n /usr/local/bin/publicar-binario argos" ssh-ed25519 AAAA... github-actions argos
+#
+# y en /etc/sudoers.d/publicar-binario (ver publicar-binario.sudoers), la regla que deja a ivan
+# correr justo ese comando como root sin contraseña.
+#
+# El runner manda como "comando" el hash del commit: sshd no lo ejecuta, lo deja en
+# SSH_ORIGINAL_COMMAND (la regla de sudo conserva esa variable), y corre este script en su lugar.
+# Por la entrada estándar manda un paquete tar con las piezas.
+#
+# Las piezas de cada proyecto están en /etc/publicar-binario/<proyecto>, una por línea y en el
+# orden en que se reinician sus servicios:
+#
+#   <archivo en el paquete>  <destino>  <modo>  <servicio>  <puerto local>
+#
+# Qué hace:
+#   1. Revisa el hash y el paquete: exactamente los archivos de la lista, todos archivos comunes.
+#   2. Compara cada pieza con la instalada. Si ninguna cambió, termina sin tocar nada.
+#   3. Por servicio, en orden: guarda una copia de cada pieza que cambia, la reemplaza, reinicia
+#      el servicio y espera a que siga vivo y conteste en su puerto local.
+#   4. Si alguno no arranca, vuelve TODAS las piezas que reemplazó a la copia anterior, reinicia
+#      sus servicios y termina con error. Todo o nada.
+#   5. Anota el commit publicado en /var/lib/publicar-binario/<proyecto>/publicado.
+#
+# Nunca ejecuta lo que llega en el paquete (los servicios lo corren con su propio usuario), y no
+# imprime logs de los servicios: el log del runner puede ser público. Si algo falla, dice qué
+# revisar con journalctl.
+#
+# La copia que corre vive en /usr/local/bin, con root como dueño. La de este repo es la fuente: si
+# la cambiás, reinstalala (ver README, "Pipeline").
+#
+# Uso: publicar-binario <proyecto>
+
+set -euo pipefail
+umask 022
+
+readonly LISTAS=/etc/publicar-binario
+readonly ESTADO=/var/lib/publicar-binario
+readonly CANDADOS=/run/lock
+readonly TEMPORALES=/var/tmp
+readonly TOPE_PAQUETE=$((100 * 1024 * 1024)) # 100 MiB
+readonly ESPERA_PUERTO=60                    # segundos para que el servicio abra su puerto
+readonly ESPERA_FIRME=5                      # segundos que tiene que seguir vivo después
+
+proyecto="${1:-}"
+nombre="${proyecto:-?}"
+
+decir() { echo "publicar-binario [$nombre]: $*"; }
+frenar() {
+  echo "publicar-binario [$nombre]: $*" >&2
+  exit 1
+}
+
+[[ "$proyecto" =~ ^[a-z0-9][a-z0-9-]*$ ]] || frenar "uso: publicar-binario <proyecto>"
+lista="$LISTAS/$proyecto"
+[[ -f "$lista" ]] || frenar "no existe la lista de piezas $lista"
+
+commit="${SSH_ORIGINAL_COMMAND:-}"
+[[ "$commit" =~ ^[0-9a-f]{40}$ ]] || frenar "se esperaba el hash completo de un commit (40 caracteres)"
+
+# --- Lista de piezas (es de root y no viene de afuera; igual se revisa) ----------------------
+
+archivos=() destinos=() modos=() servicios=() puertos=()
+while read -r archivo destino modo servicio puerto resto || [[ -n "${archivo:-}" ]]; do
+  [[ -z "${archivo:-}" || "$archivo" == \#* ]] && continue
+  [[ "$archivo" =~ ^[A-Za-z0-9._-]+$ && "$archivo" != .* ]] || frenar "lista: nombre de archivo inválido: $archivo"
+  [[ "$destino" == /* && "$destino" != *..* ]] || frenar "lista: destino inválido para $archivo"
+  [[ "$modo" =~ ^0[0-7]{3}$ ]] || frenar "lista: modo inválido para $archivo"
+  [[ "$servicio" =~ ^[A-Za-z0-9@._-]+$ ]] || frenar "lista: servicio inválido para $archivo"
+  if [[ ! "$puerto" =~ ^[1-9][0-9]{0,4}$ ]] || ((puerto > 65535)); then frenar "lista: puerto inválido para $archivo"; fi
+  [[ -z "$resto" ]] || frenar "lista: sobra texto en la línea de $archivo"
+  archivos+=("$archivo") destinos+=("$destino") modos+=("$modo") servicios+=("$servicio") puertos+=("$puerto")
+done <"$lista"
+((${#archivos[@]} > 0)) || frenar "la lista $lista está vacía"
+
+# Un deploy a la vez por proyecto. Si hay otro en curso, espera hasta 2 minutos.
+exec 9>"$CANDADOS/publicar-binario-$proyecto.lock"
+flock -w 120 9 || frenar "otro deploy sigue en curso"
+
+tmp="$(mktemp -d "$TEMPORALES/publicar-binario.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+
+# --- Paquete ----------------------------------------------------------------------------------
+
+head -c $((TOPE_PAQUETE + 1)) >"$tmp/paquete.tar"
+(($(stat -c %s "$tmp/paquete.tar") <= TOPE_PAQUETE)) || frenar "el paquete pasa el tope de $((TOPE_PAQUETE / 1024 / 1024)) MiB"
+
+listado="$(tar -tf "$tmp/paquete.tar" 2>/dev/null)" || frenar "lo que llegó no es un paquete tar"
+esperado="$(printf '%s\n' "${archivos[@]}" | sort)"
+[[ "$(sort <<<"$listado")" == "$esperado" ]] || frenar "el paquete tiene que traer exactamente: ${archivos[*]}"
+while read -r linea; do
+  [[ "$linea" == -* ]] || frenar "el paquete trae algo que no es un archivo común"
+done < <(tar -tvf "$tmp/paquete.tar")
+
+mkdir "$tmp/nuevo"
+tar -xf "$tmp/paquete.tar" -C "$tmp/nuevo" --no-same-owner --no-same-permissions -- "${archivos[@]}"
+for archivo in "${archivos[@]}"; do
+  [[ -f "$tmp/nuevo/$archivo" && ! -L "$tmp/nuevo/$archivo" ]] || frenar "$archivo no llegó como archivo común"
+done
+
+# --- Qué cambió -------------------------------------------------------------------------------
+
+cambia=() habia=()
+for i in "${!archivos[@]}"; do
+  if [[ -e "${destinos[i]}" ]]; then habia[i]=1; else habia[i]=0; fi
+  if ((habia[i])) && cmp -s "$tmp/nuevo/${archivos[i]}" "${destinos[i]}"; then
+    cambia[i]=0
+  else
+    cambia[i]=1
+  fi
+done
+
+carpeta="$ESTADO/$proyecto"
+anterior="$carpeta/anterior"
+install -d -m 0755 "$carpeta"
+install -d -m 0700 "$anterior"
+
+anotar() {
+  printf '%s %s\n' "$commit" "$(date -Is)" >"$carpeta/publicado.nuevo"
+  chmod 0644 "$carpeta/publicado.nuevo"
+  mv -f "$carpeta/publicado.nuevo" "$carpeta/publicado"
+}
+
+cambios=()
+for i in "${!archivos[@]}"; do
+  if ((cambia[i])); then cambios+=("${archivos[i]}"); fi
+done
+if ((${#cambios[@]} == 0)); then
+  anotar
+  decir "${commit:0:7}: ninguna pieza cambió; no se reinicia nada"
+  exit 0
+fi
+decir "${commit:0:7}: cambian ${cambios[*]}"
+
+# --- Reemplazo, reinicio y vuelta atrás --------------------------------------------------------
+
+puerto_abierto() { timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$1" 2>/dev/null; }
+
+# arranco <servicio> <puerto>: el servicio abre su puerto y sigue vivo unos segundos después.
+# systemd da un servicio Type=simple por iniciado antes de que abra el puerto, así que "active"
+# justo después del reinicio no alcanza.
+arranco() {
+  local servicio="$1" puerto="$2" limite=$((SECONDS + ESPERA_PUERTO))
+  until puerto_abierto "$puerto"; do
+    ((SECONDS < limite)) || return 1
+    sleep 1
+  done
+  sleep "$ESPERA_FIRME"
+  systemctl is-active --quiet "$servicio" && puerto_abierto "$puerto"
+}
+
+reiniciar() { systemctl restart "$1" && arranco "$1" "$2"; }
+
+poner() { # poner <origen> <destino> <modo>: reemplazo atómico, root como dueño
+  install -o root -g root -m "$3" "$1" "$2.publicar-nuevo" && mv -f "$2.publicar-nuevo" "$2"
+}
+
+# Servicios en el orden de la lista, cada uno una vez.
+orden=()
+for i in "${!archivos[@]}"; do
+  ((cambia[i])) || continue
+  [[ " ${orden[*]} " == *" ${servicios[i]} "* ]] || orden+=("${servicios[i]}")
+done
+
+reemplazadas=() # índices de las piezas ya reemplazadas
+tocados=()      # servicios ya reiniciados (o que se intentó reiniciar)
+
+volver_atras() {
+  local motivo="$1" i servicio puerto ok=1
+  echo "publicar-binario [$nombre]: $motivo; vuelvo a la versión anterior" >&2
+  for i in "${reemplazadas[@]}"; do
+    if ((habia[i])); then
+      poner "$anterior/${archivos[i]}" "${destinos[i]}" "${modos[i]}" || ok=0
+    else
+      rm -f "${destinos[i]}" || ok=0
+    fi
+  done
+  for servicio in "${tocados[@]}"; do
+    puerto=""
+    for i in "${!servicios[@]}"; do [[ "${servicios[i]}" == "$servicio" ]] && puerto="${puertos[i]}"; done
+    if reiniciar "$servicio" "$puerto"; then
+      echo "publicar-binario [$nombre]: $servicio volvió a la versión anterior y contesta en el $puerto" >&2
+    else
+      echo "publicar-binario [$nombre]: $servicio tampoco arranca con la versión anterior: journalctl -u $servicio" >&2
+      ok=0
+    fi
+  done
+  if ((ok)); then
+    frenar "no se publicó ${commit:0:7}; quedó todo como estaba"
+  fi
+  echo "publicar-binario [$nombre]: la vuelta atrás no terminó bien: revisalo a mano" >&2
+  exit 2
+}
+
+for servicio in "${orden[@]}"; do
+  puerto=""
+  for i in "${!archivos[@]}"; do
+    ((cambia[i])) && [[ "${servicios[i]}" == "$servicio" ]] || continue
+    puerto="${puertos[i]}"
+    if ((habia[i])); then
+      cp -p "${destinos[i]}" "$anterior/${archivos[i]}" || volver_atras "no pude guardar la copia de ${archivos[i]}"
+    fi
+    reemplazadas+=("$i")
+    poner "$tmp/nuevo/${archivos[i]}" "${destinos[i]}" "${modos[i]}" || volver_atras "no pude instalar ${archivos[i]}"
+  done
+  tocados+=("$servicio")
+  reiniciar "$servicio" "$puerto" || volver_atras "$servicio no arrancó o no contesta en el $puerto (journalctl -u $servicio)"
+  decir "$servicio reiniciado y contesta en el $puerto"
+done
+
+anotar
+decir "publicado ${commit:0:7}"

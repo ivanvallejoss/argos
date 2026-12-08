@@ -1,0 +1,129 @@
+# Publica Argos en cada push a main, y a mano con el botón "Run workflow".
+#
+#   chequear: make lint, make test y make build, y guarda bin/argos para el job siguiente. Si
+#             algo falla, no se publica nada.
+#   publicar: si el commit sigue siendo el último de main, entra a la tailnet como nodo efímero
+#             (tag:ci), le pasa el commit y el paquete al servidor con la llave restringida
+#             (make deploy) y corre el smoke test (make smoke).
+#
+# Plantilla "binario compilado en el runner". Secretos y variables: ver la sección "Pipeline"
+# del README.
+#
+# No usar un "environment" de GitHub en el job publicar: cambia lo que dice el token de
+# GitHub (pasa a decir environment:... en vez de ref:refs/heads/main) y Tailscale rechaza
+# la entrada, porque la identidad federada espera exactamente este repo y la rama main.
+
+name: Publicar
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  chequear:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      # La versión de Go sale de la línea toolchain de servicio/go.mod: con la misma versión,
+      # el mismo código da el mismo binario.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: servicio/go.mod
+          cache: false # argos no tiene dependencias
+
+      - name: Formato y go vet
+        run: make lint
+
+      - name: Tests
+        run: make test
+
+      - name: Binario para el servidor
+        run: make build
+
+      # Lo que se instala es exactamente lo que pasó los tests.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: argos
+          path: bin/argos
+          retention-days: 1
+          if-no-files-found: error
+
+  publicar:
+    needs: chequear
+    runs-on: ubuntu-latest
+    # Un deploy a la vez. El que está corriendo nunca se corta; si se acumulan varios
+    # esperando, sale solo el más nuevo.
+    concurrency:
+      group: publicar-${{ github.repository }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # para pedirle a GitHub el token firmado que verifica Tailscale
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      # Los chequeos de dos pushes seguidos corren en paralelo, y el más nuevo puede llegar
+      # primero hasta acá. Si main ya avanzó, este run no publica (instalaría un binario más
+      # viejo encima del nuevo): lo publica el run del commit más nuevo.
+      - name: ¿Sigue siendo el último commit de main?
+        id: vigente
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ultimo="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          if [[ "$ultimo" == "$GITHUB_SHA" ]]; then
+            echo "publicar=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "main ya está en ${ultimo:0:7}: este run (${GITHUB_SHA:0:7}) no publica; lo publica el de ${ultimo:0:7}"
+            echo "publicar=false" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Traer el binario que pasó los tests
+        if: steps.vigente.outputs.publicar == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: argos
+          path: bin
+
+      - name: Entrar a la tailnet (nodo efímero, tag:ci)
+        if: steps.vigente.outputs.publicar == 'true'
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:ci
+          ping: ${{ vars.DEPLOY_HOST }}
+
+      - name: Preparar la llave y la huella del servidor
+        if: steps.vigente.outputs.publicar == 'true'
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/argos-deploy
+          chmod 600 ~/.ssh/argos-deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Publicar en el servidor
+        if: steps.vigente.outputs.publicar == 'true'
+        env:
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+        run: make deploy COMMIT="$GITHUB_SHA"
+
+      - name: Smoke test
+        if: steps.vigente.outputs.publicar == 'true'
+        env:
+          PANEL_HOST: ${{ vars.PANEL_HOST }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+        run: make smoke

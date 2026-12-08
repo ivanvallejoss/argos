@@ -34,15 +34,20 @@ servidor de la casa                                   tailscale serve (HTTPS)
 | `deploy/gatus.service`, `deploy/argos.service` | Unidades de systemd con usuario efímero y endurecimiento. |
 | `deploy/gatus.env.ejemplo` | Valores que no van al repo (IPs, direcciones). Va a `/etc/gatus/gatus.env`. |
 | `servicio/` | argos, con la página embebida en `servicio/web/`. |
-| `Makefile` | Probar, compilar y desplegar desde la máquina de desarrollo. |
+| `Makefile` | Los verbos del pipeline (`lint`, `test`, `build`, `deploy`, `smoke`) y el despliegue a mano. |
+| `.github/workflows/publicar.yml` | El workflow que publica en cada push a `main`. Ver "Pipeline". |
+| `deploy/publicar-binario` | El script de deploy que corre en el servidor. Va a `/usr/local/bin/publicar-binario`. |
+| `deploy/publicar-binario.argos` | Las piezas que publica: binario de argos y config de Gatus. Va a `/etc/publicar-binario/argos`. |
+| `deploy/publicar-binario.sudoers` | La regla que deja correr el script sin contraseña. Va a `/etc/sudoers.d/publicar-binario`. |
+| `chequeos/humo.sh` | El smoke test que corre `make smoke`. |
 | `docs/` | `bitacora.md` (lo que pasó, por fecha) y `decisiones.md` (qué se decidió y por qué). |
 
 ## Requisitos
 
 - **Servidor:** Linux con systemd y Tailscale, conectado por cable (los chequeos salen de ahí; un wifi inestable
   da caídas falsas). No necesita Go ni Docker.
-- **Máquina de desarrollo:** Go. Gatus v5.38.0 pide Go 1.26.3 o más nuevo; con `GOTOOLCHAIN=auto` (por defecto)
-  Go baja solo la versión que haga falta.
+- **Máquina de desarrollo:** Go. Gatus v5.38.0 pide Go 1.26.3 o más nuevo, y argos fija la suya en la línea
+  `toolchain` de `servicio/go.mod`; con `GOTOOLCHAIN=auto` (por defecto) Go baja solo la versión que haga falta.
 - **Pantalla:** cualquier navegador moderno con Tailscale. Para instalar la página como app hace falta HTTPS,
   que lo da `tailscale serve`.
 
@@ -78,7 +83,7 @@ hcloud firewall add-rule <firewall> --direction in --protocol icmp \
 ```sh
 echo 'SERVIDOR = <host ssh del servidor>' > local.mk     # fuera del repo, por .gitignore
 make compilar-gatus     # bin/gatus
-make compilar           # tests + bin/argos
+make lint test build    # formato, go vet, tests y bin/argos
 ```
 
 Los dos binarios son estáticos (Gatus usa SQLite en Go puro) y no necesitan AVX: corren en máquinas viejas.
@@ -276,7 +281,8 @@ de la del panel, solo de loopback, que `tailscale serve` no publica: la pantalla
   15 minutos o más sale con la hora del aviso adelante.
 - **Tope:** 20 mensajes por hora. Pasado el tope sale un único mensaje que lo dice y el resto se descarta
   (queda en el log) hasta que baje el ritmo. Está en `topePorHora`, en `servicio/avisos.go`.
-- **Todo en memoria:** un reinicio de argos pierde los avisos retenidos y los que esperaban a bottero.
+- **Todo en memoria:** un reinicio de argos pierde los avisos retenidos y los que esperaban a bottero. Un
+  deploy solo reinicia argos si cambió su binario (ver "Pipeline", "Qué se pierde al publicar").
 - **Direcciones:** `ARGOS_AVISOS_ESCUCHA` (por defecto `127.0.0.1:8082`) y `ARGOS_BOTTERO_URL` (por defecto
   `http://127.0.0.1:8095/send/alertas`), con `systemctl edit argos`.
 
@@ -285,7 +291,8 @@ Para encenderlo:
 1. En bottero (`/etc/bottero/config.json`): el destino `alertas` en `destinations` y la sección `connector` con
    `"listen": "127.0.0.1:8095"`. Después `sudo -u bottero /usr/local/bin/bottero check` y
    `sudo systemctl restart bottero`.
-2. `make desplegar` y después `make desplegar-config`: argos primero, para que Gatus encuentre la entrada.
+2. Publicar argos y la config: un push a `main` (el pipeline hace las dos en orden), o a mano `make desplegar` y
+   después `make desplegar-config`. Argos primero, para que Gatus encuentre la entrada.
 3. Probar en el servidor sin esperar una caída:
 
    ```sh
@@ -301,17 +308,166 @@ Para sumarle avisos a un sistema: el bloque `alerts` con `type: custom` y su `de
 
 ## Mantenimiento
 
+Con el pipeline andando, publicar argos o la config es pushear a `main`. Lo demás es a mano, desde la máquina de
+desarrollo:
+
 | Comando | Qué hace |
 |---|---|
-| `make probar` | tests de argos |
-| `make desplegar` | compila, copia e instala argos en el servidor y lo reinicia |
-| `make desplegar-config` | copia `gatus/config.yaml` al servidor y reinicia Gatus |
-| `make desplegar-gatus` | compila la versión de Gatus del Makefile, la instala y la reinicia |
-| `make estado` | estado de los servicios y respuesta de argos |
+| `make lint test` | formato, go vet y tests de argos, lo mismo que revisa el pipeline |
+| `make desplegar` | salida de emergencia: prueba, compila, copia e instala argos en el servidor y lo reinicia |
+| `make desplegar-config` | salida de emergencia: copia `gatus/config.yaml` al servidor y reinicia Gatus |
+| `make desplegar-gatus` | compila la versión de Gatus del Makefile, la instala y la reinicia (no pasa por el pipeline) |
+| `make estado` | estado de los servicios, respuesta de argos y último commit publicado por el pipeline |
 
-- **Agregar un sistema:** una entrada en `gatus/config.yaml` con `group: sistemas` y `make desplegar-config`. La
-  tarjeta aparece sola.
+Lo que se instala a mano lo pisa el próximo push a `main`.
+
+- **Agregar un sistema:** una entrada en `gatus/config.yaml` con `group: sistemas` y push a `main`. La tarjeta
+  aparece sola.
 - **Cambiar valores de `/etc/gatus/gatus.env`:** editar en el servidor y `sudo systemctl restart gatus` (Gatus
   relee `config.yaml` solo, pero las variables de entorno las lee al arrancar).
 - **Logs:** `journalctl -u gatus -u argos`. Gatus está en `WARN` para no escribir cada chequeo en el disco.
 - `/tmp` se vacía en cada arranque del servidor: los objetivos de `make` crean `/tmp/argos` cada vez.
+
+## Pipeline
+
+Plantilla de deploy "binario compilado en el runner": GitHub Actions prueba y compila argos, y el binario viaja
+al servidor junto con `gatus/config.yaml`. El servidor sigue sin necesitar Go. El binario de Gatus y las unidades
+de systemd no pasan por acá: van a mano (ver "Mantenimiento").
+
+### Verbos
+
+El workflow no hace otra cosa que llamar al `Makefile`:
+
+| Verbo | Qué hace en Argos |
+|---|---|
+| `make lint` | `gofmt` y `go vet`. |
+| `make test` | Los tests de argos. |
+| `make build` | `bin/argos` para linux/amd64 sin AVX, sin el commit adentro y con la versión de Go de `servicio/go.mod`. |
+| `make deploy` | Le pasa el commit y el paquete (binario y config) al servidor con la llave restringida. Solo funciona desde el runner. |
+| `make smoke` | Pide la página por la tailnet, igual que la pantalla, y la compara con el commit. |
+
+Orden en cada push a `main`: lint, test y build → deploy → smoke. Un deploy a la vez. Si mientras tanto `main`
+avanzó, el run no publica y lo dice en el log: lo publica el run del commit más nuevo.
+
+### Cómo llega al servidor
+
+1. El runner entra a la tailnet como nodo efímero con `tag:ci`, por una identidad federada de Tailscale que solo
+   acepta workflows de este repo en `main`. La política le deja llegar al 22 del servidor (deploy) y al 443
+   (smoke).
+2. Se conecta con una llave que, en `~/.ssh/authorized_keys` del servidor, solo puede correr
+   `sudo -n /usr/local/bin/publicar-binario argos`. Una regla de sudo deja correr justo ese comando sin contraseña.
+   El commit le llega como texto y el paquete por la entrada estándar.
+3. `publicar-binario` revisa el paquete, lo compara con lo instalado y reemplaza solo lo que cambió, guardando
+   una copia de lo anterior. Reinicia argos y después Gatus, y espera a que cada uno conteste en su puerto local.
+   Si alguno no arranca, vuelve las dos piezas a la copia anterior y el run queda en rojo.
+4. `make smoke`, desde el runner y por `tailscale serve`: cada archivo de la página tiene que ser el del commit,
+   la Notebook tiene que decir "Gatus al día" y las tarjetas tienen que ser exactamente los sistemas de
+   `gatus/config.yaml`. No revisa que los sistemas estén bien: un sistema caído no es una falla del deploy.
+
+### Qué se pierde al publicar
+
+- argos se reinicia solo si cambió su binario. Como se compila sin el commit adentro y con la versión de Go fija,
+  un push que solo toca los docs o la config da el mismo binario.
+- Cuando se reinicia, pierde lo que tiene en memoria (ver "Avisos por WhatsApp"). El pipeline no llega al
+  servidor durante un corte de internet en casa, así que los avisos retenidos solo están en juego en los minutos
+  justo después de que vuelve.
+- Si Gatus avisa una recuperación justo en el segundo en que argos se reinicia, se pierde: Gatus no la reintenta.
+  Una caída no se pierde: Gatus la reintenta en el chequeo siguiente.
+- Reiniciar Gatus no duplica ni pierde avisos: guarda las alertas disparadas en su base.
+
+### Preparar el servidor
+
+Una sola vez. Desde la máquina de desarrollo, en el repo:
+
+```sh
+scp deploy/publicar-binario deploy/publicar-binario.argos deploy/publicar-binario.sudoers <servidor>:/tmp/
+```
+
+En el servidor (el archivo de sudo trae el usuario de una instalación real: cambialo por el tuyo):
+
+```sh
+cd /tmp
+sudo install -o root -g root -m 0755 publicar-binario /usr/local/bin/publicar-binario
+sudo install -d -m 0755 /etc/publicar-binario
+sudo install -o root -g root -m 0644 publicar-binario.argos /etc/publicar-binario/argos
+sudo visudo -cf publicar-binario.sudoers && \
+  sudo install -o root -g root -m 0440 publicar-binario.sudoers /etc/sudoers.d/publicar-binario
+rm publicar-binario publicar-binario.argos publicar-binario.sudoers
+```
+
+El nombre instalado de la regla de sudo no puede llevar punto: sudo ignora esos archivos.
+
+La llave del runner se crea en la máquina de desarrollo, sin frase:
+
+```sh
+ssh-keygen -t ed25519 -N '' -C 'github-actions argos' -f ~/.ssh/argos-deploy
+```
+
+Y su parte pública va al `~/.ssh/authorized_keys` del usuario en el servidor, con la restricción adelante:
+
+```
+restrict,command="/usr/bin/sudo -n /usr/local/bin/publicar-binario argos" ssh-ed25519 AAAA... github-actions argos
+```
+
+### Tailscale
+
+En la política, la regla de los runners y su prueba:
+
+```json
+{ "src": ["tag:ci"], "dst": ["tag:homelab"], "ip": ["tcp:22", "tcp:443"] }
+```
+
+```json
+{
+  "src": "tag:ci",
+  "proto": "tcp",
+  "accept": ["tag:homelab:22", "tag:homelab:443"],
+  "deny": ["tag:homelab:8080", "tag:homelab:8081", "tag:homelab:8082"]
+}
+```
+
+Y una identidad federada para este repo (Settings → Trust credentials → OpenID Connect):
+
+- Issuer: GitHub (`https://token.actions.githubusercontent.com`).
+- Subject: `repo:<usuario>@<id usuario>/<repo>@<id repo>:ref:refs/heads/main`. El ID de usuario está en
+  `https://api.github.com/users/<usuario>` (campo `id`); el del repo, en `https://api.github.com/repos/<usuario>/<repo>`.
+- Scope **Auth Keys → Write** con el tag `tag:ci`. Con solo lectura, la entrada falla igual que con un Subject mal
+  escrito.
+
+### Secretos y variables
+
+En Settings → Secrets and variables → Actions, como valores del repositorio (no de un environment: un
+environment cambia lo que dice el token de GitHub y Tailscale lo rechaza).
+
+| Nombre | Tipo | Qué es |
+|---|---|---|
+| `TS_OAUTH_CLIENT_ID` | secreto | Client ID de la identidad federada de Tailscale |
+| `TS_AUDIENCE` | secreto | Audience de esa identidad |
+| `DEPLOY_SSH_KEY` | secreto | Llave privada restringida del runner |
+| `DEPLOY_USER` | variable | Usuario del servidor |
+| `DEPLOY_HOST` | variable | IP de Tailscale del servidor |
+| `DEPLOY_KNOWN_HOSTS` | variable | Huella pública del servidor (`IP ssh-ed25519 ...`) |
+| `PANEL_HOST` | variable | Nombre del servidor en la tailnet (`<servidor>.<tailnet>.ts.net`) |
+
+Si el repo es público, los logs de Actions también: los scripts solo imprimen nombres de piezas, de servicios y
+de sistemas, nunca la respuesta de argos ni logs del servidor. La IP y el nombre de la tailnet sí aparecen; el
+nombre ya es público por el registro de certificados (ver "Publicar en la tailnet").
+
+### Si cambiás `deploy/publicar-binario` o su lista
+
+La copia que corre está instalada en el servidor, con root como dueño; la del repo es la fuente. Un push no la
+actualiza: reinstalala como en "Preparar el servidor".
+
+### Si algo falla
+
+- **Entrar a la tailnet:** la acción de Tailscale solo dice "sudo failed with exit code 1". Mirá la identidad
+  federada en la consola: si el Subject no coincide, lo muestra ahí. Si no, revisá Auth Keys → Write con
+  `tag:ci` y que los dos secretos sean los de esa identidad.
+- **Lint, test o build:** no se publicó nada. El log dice qué falló.
+- **Deploy, "quedó todo como estaba":** el script volvió a la versión anterior. En el servidor,
+  `journalctl -u <servicio>` dice por qué no arrancó la nueva.
+- **Deploy, "la vuelta atrás no terminó bien":** revisalo a mano. Las copias anteriores están en
+  `/var/lib/publicar-binario/argos/anterior/`.
+- **Smoke:** lo nuevo ya está publicado. Si faltan tarjetas, Gatus no está leyendo la config nueva
+  (`journalctl -u gatus`). Para volver atrás: `git revert` del commit y push, que pasa por el mismo pipeline.
+- **A mano, como antes:** `make desplegar` y `make desplegar-config`.

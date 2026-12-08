@@ -1,0 +1,8 @@
+# Piezas de argos para publicar-binario. Va a /etc/publicar-binario/argos (root, 0644).
+#
+# Una pieza por línea, en el orden en que se reinician sus servicios: argos primero, para que
+# Gatus encuentre la entrada de avisos cuando arranca con una config nueva.
+#
+# archivo       destino                  modo  servicio  puerto local
+argos           /usr/local/bin/argos     0755  argos     8081
+config.yaml     /etc/gatus/config.yaml   0644  gatus     8080

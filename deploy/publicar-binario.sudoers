@@ -1,0 +1,11 @@
+# Va a /etc/sudoers.d/publicar-binario (root, 0440). El nombre instalado no puede llevar punto:
+# sudo ignora los archivos de /etc/sudoers.d que tienen un punto en el nombre.
+# Antes de instalarlo: visudo -cf publicar-binario.sudoers
+#
+# ivan puede correr justo este comando como root sin contraseña: el script, con el proyecto
+# escrito acá. Cualquier otro uso de sudo sigue pidiendo contraseña.
+ivan ALL=(root) NOPASSWD: /usr/local/bin/publicar-binario argos
+
+# sudo limpia las variables de entorno; esta es la única que se conserva, y solo para este
+# script: trae el hash del commit que manda el runner. El script la valida.
+Defaults!/usr/local/bin/publicar-binario env_keep += "SSH_ORIGINAL_COMMAND"
