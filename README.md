@@ -343,7 +343,7 @@ El workflow no hace otra cosa que llamar al `Makefile`:
 | `make lint` | `gofmt` y `go vet`. |
 | `make test` | Los tests de argos. |
 | `make build` | `bin/argos` para linux/amd64 sin AVX, sin el commit adentro y con la versión de Go de `servicio/go.mod`. |
-| `make deploy` | Le pasa el commit y el paquete (binario y config) al servidor con la llave restringida. Solo funciona desde el runner. |
+| `make deploy` | Le pasa el commit y el paquete (binario y config) al servidor con la llave restringida. Lo corre el runner; mientras la llave esté en la máquina de desarrollo, sirve para probarla. |
 | `make smoke` | Pide la página por la tailnet, igual que la pantalla, y la compara con el commit. |
 
 Orden en cada push a `main`: lint, test y build → deploy → smoke. Un deploy a la vez. Si mientras tanto `main`
@@ -380,8 +380,11 @@ avanzó, el run no publica y lo dice en el log: lo publica el run del commit má
 Una sola vez. Desde la máquina de desarrollo, en el repo:
 
 ```sh
-scp deploy/publicar-binario deploy/publicar-binario.argos deploy/publicar-binario.sudoers <servidor>:/tmp/
+scp deploy/publicar-binario deploy/publicar-binario.argos deploy/publicar-binario.sudoers <usuario>@<servidor>:/tmp/
 ```
+
+Con el usuario escrito: si el alias de SSH no define `User`, `ssh` entra con el usuario local de la máquina de
+desarrollo, y el servidor lo rechaza.
 
 En el servidor (el archivo de sudo trae el usuario de una instalación real: cambialo por el tuyo):
 
@@ -403,11 +406,33 @@ La llave del runner se crea en la máquina de desarrollo, sin frase:
 ssh-keygen -t ed25519 -N '' -C 'github-actions argos' -f ~/.ssh/argos-deploy
 ```
 
-Y su parte pública va al `~/.ssh/authorized_keys` del usuario en el servidor, con la restricción adelante:
+Y su parte pública va al `~/.ssh/authorized_keys` del usuario en el servidor, con la restricción adelante. No con
+`ssh-copy-id`, que la agrega sin restricción:
 
+```sh
+printf 'restrict,command="/usr/bin/sudo -n /usr/local/bin/publicar-binario argos" %s\n' "$(cat ~/.ssh/argos-deploy.pub)" \
+  | ssh <usuario>@<servidor> 'f=~/.ssh/authorized_keys; [ -z "$(tail -c1 "$f")" ] || echo >> "$f"; cat >> "$f"'
 ```
-restrict,command="/usr/bin/sudo -n /usr/local/bin/publicar-binario argos" ssh-ed25519 AAAA... github-actions argos
+
+Antes de agregar, el comando se asegura de que el archivo termine en salto de línea: si no, `cat >>` pega la llave
+al final de la última línea, sshd la lee como parte del comentario de la llave anterior y no da ningún error.
+Para comprobar que quedó, en el servidor:
+
+```sh
+ssh-keygen -lf ~/.ssh/authorized_keys     # tiene que aparecer la huella de argos-deploy.pub, con "github-actions argos"
 ```
+
+Pruebas desde la máquina de desarrollo, con la llave nueva:
+
+```sh
+ssh -i ~/.ssh/argos-deploy -o IdentitiesOnly=yes <usuario>@<IP de Tailscale> 'id'
+# tiene que frenar con "se esperaba el hash completo de un commit": id nunca se ejecuta
+make build
+make deploy DEPLOY_USER=<usuario> DEPLOY_HOST=<IP de Tailscale> COMMIT=$(git rev-parse HEAD)
+# publica de verdad; repetido, tiene que decir "ninguna pieza cambió"
+```
+
+`make deploy` necesita la huella del servidor en `~/.ssh/known_hosts` (ver `DEPLOY_KNOWN_HOSTS` más abajo).
 
 ### Tailscale
 
@@ -429,8 +454,9 @@ En la política, la regla de los runners y su prueba:
 Y una identidad federada para este repo (Settings → Trust credentials → OpenID Connect):
 
 - Issuer: GitHub (`https://token.actions.githubusercontent.com`).
-- Subject: `repo:<usuario>@<id usuario>/<repo>@<id repo>:ref:refs/heads/main`. El ID de usuario está en
-  `https://api.github.com/users/<usuario>` (campo `id`); el del repo, en `https://api.github.com/repos/<usuario>/<repo>`.
+- Subject: `repo:<usuario>@<id usuario>/<repo>@<id repo>:ref:refs/heads/main`. Si el repo es público, los dos IDs
+  salen de un solo pedido:
+  `curl -s https://api.github.com/repos/<usuario>/<repo> | jq '{usuario: .owner.id, repo: .id}'`.
 - Scope **Auth Keys → Write** con el tag `tag:ci`. Con solo lectura, la entrada falla igual que con un Subject mal
   escrito.
 
@@ -448,6 +474,23 @@ environment cambia lo que dice el token de GitHub y Tailscale lo rechaza).
 | `DEPLOY_HOST` | variable | IP de Tailscale del servidor |
 | `DEPLOY_KNOWN_HOSTS` | variable | Huella pública del servidor (`IP ssh-ed25519 ...`) |
 | `PANEL_HOST` | variable | Nombre del servidor en la tailnet (`<servidor>.<tailnet>.ts.net`) |
+
+- **`DEPLOY_SSH_KEY`:** el contenido entero de `~/.ssh/argos-deploy`, con las líneas `-----BEGIN` y `-----END`.
+  Cuando el primer run sale en verde, borrá la llave privada de la máquina de desarrollo: queda solo en GitHub, y
+  `make desplegar` usa tu llave de siempre. Para rotarla, se crea una nueva y se reemplaza su línea en el servidor.
+- **`DEPLOY_KNOWN_HOSTS`:** la huella se pide por la red y se compara con la que el servidor tiene en disco, para
+  confirmar que contestó el servidor:
+
+  ```sh
+  ssh-keyscan -t ed25519 <IP de Tailscale> 2>/dev/null | tee ~/argos-known-hosts | ssh-keygen -lf -   # máquina de desarrollo
+  ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub                                                  # servidor
+  ```
+
+  Si los dos `SHA256:...` coinciden, el contenido de `~/argos-known-hosts` es el valor.
+- **`PANEL_HOST`:** el nombre que muestra `tailscale serve status` en el servidor, sin `https://` ni barra final.
+  `tailscale serve` elige el certificado por ese nombre.
+- Los nombres tienen que ser exactamente estos: si el workflow pide uno que no existe, GitHub le pasa un valor
+  vacío sin avisar.
 
 Si el repo es público, los logs de Actions también: los scripts solo imprimen nombres de piezas, de servicios y
 de sistemas, nunca la respuesta de argos ni logs del servidor. La IP y el nombre de la tailnet sí aparecen; el
