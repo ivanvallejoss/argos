@@ -176,9 +176,8 @@ con el intent que expone la app:
 
     am broadcast -n com.tailscale.ipn/.IPNReceiver -a com.tailscale.ipn.CONNECT_VPN
 
-Después el panel volvió a cargar. Para que no se repita, activé `termux-wake-lock`, saqué a [Termux y Tailscale] de la
-optimización de batería y [revisé que la VPN siguiera como siempre activa / reactivé la VPN siempre activa, que se había
-desactivado]. Termux:Boot, para que `sshd` vuelva también después de un reinicio, [queda pendiente / no lo instalé].
+Después el panel volvió a cargar. Para que no se repita, activé `termux-wake-lock`, saqué a Termux de la optimización de
+batería y revisé que la VPN siguiera como siempre activa.
 
 **Qué me quedó.** En una tablet de 1 GB, que algo siga corriendo en segundo plano lo decide Android, no yo. Lo que sí
 puedo hacer es que vuelva solo, o con un solo toque.

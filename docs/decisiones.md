@@ -185,14 +185,85 @@ servidor de despliegue va en `local.mk`, ignorado por git. El README explica có
 
 ## Avisos y healthchecks.io
 
-**Decisión.** Los avisos quedan en espera hasta que bottero, mi bot de WhatsApp, esté listo. healthchecks.io no entra
-en este proyecto.
+**Decisión.** Los avisos llegan por WhatsApp a través de bottero, mi bot, que corre en la misma HP. Gatus no manda
+mensajes: cuando un sistema llega a tres fallas seguidas, igual que "Caído" en el panel, o cuando se recupera, le avisa
+a argos por una entrada propia, solo de loopback, y argos decide qué le pide a bottero. Durante un corte de internet en
+casa, argos retiene las caídas. Cuando vuelve internet, manda solo las que una medición nueva confirma y, si el corte
+duró 3 minutos o más, un mensaje con su horario. Los chequeos de control y de dominios no avisan, y bottero se chequea
+sin aviso. healthchecks.io no entra en este proyecto.
 
-## Despliegue
+**Por qué.** Gatus avisa sistema por sistema; el corte de internet lo resuelve argos con los dos chequeos de control.
+Sin argos en el medio, un corte en casa llegaría como una caída de todos los sistemas, lo mismo que el panel evita
+mostrando "Sin dato". La entrada de avisos escucha aparte de la del panel y `tailscale serve` no la publica: la tablet
+no llega a ella. El corte ya lo avisa argos, y los dominios solo se ven en el panel. Y el aviso de una caída de bottero
+tendría que salir por el propio bottero.
 
-**Decisión.** Compilar en la Yoga y desplegar con `make desplegar`, que prueba, compila, copia, instala y reinicia.
+## argos se compila en el runner, no en la Yoga
 
-**Por qué.** Son siempre los mismos pasos, y hacerlos a mano es donde aparecen los olvidos.
+**Decisión.** En cada push a main, GitHub Actions prueba y compila argos en el runner, para la HP: linux/amd64 sin AVX.
+El binario que pasó los tests viaja a la HP por la misma conexión SSH del deploy. Es la segunda plantilla de deploy,
+"binario compilado en el runner"; la primera, "git pull en el servidor", es la de Le Dessert.
+
+**Por qué.** Publicar pasa a ser un push, sin pasos a mano. Lo que se instala es exactamente lo que pasó los tests: el
+runner guarda el binario después de probarlo y el paso que publica usa ese mismo, sin volver a compilar. Y la HP sigue
+sin necesitar Go, como en "Gatus como binario, sin Docker". El costo es que la HP recibe un binario ya armado y no puede
+comprobar que salga del código del repo. Lo acota el endurecimiento de la unidad de argos: corre con un usuario efímero,
+sin capacidades y sin poder escribir en el sistema.
+
+## Qué entra en el deploy
+
+**Decisión.** Cada push publica dos piezas: el binario de argos y `gatus/config.yaml`. Quedan a mano el binario de
+Gatus, que compilo e instalo con `make desplegar-gatus`, y las unidades de systemd. `gatus.env` vive solo en la HP (ver
+"Lo que no va al repo"). `make desplegar` y `make desplegar-config` quedan como salida de emergencia: lo que instalan lo
+pisa el próximo push.
+
+**Por qué.** Lo que cambia seguido es argos y la lista de sistemas: con la config adentro, sumar un sistema es una
+entrada en `config.yaml` y un push. El binario de Gatus no lo actualicé nunca desde que lo instalé. Las unidades quedan
+a mano a propósito: así, cambiar una pide un paso más y no pasa desapercibido.
+
+## Qué hace el script de deploy
+
+**Decisión.** El runner entra a la HP como ivan, con una llave que en `authorized_keys` solo puede correr
+`sudo -n /usr/local/bin/publicar-binario argos`. Una regla de sudoers deja correr justo ese comando sin contraseña. El
+runner le pasa el hash del commit como texto y un paquete tar por la entrada estándar. El script revisa que el paquete
+traiga exactamente las piezas de su lista, las compara con las instaladas y reemplaza solo las que cambiaron, guardando
+una copia de la versión anterior; si no cambió ninguna, no toca nada. Reinicia solo los servicios de las piezas que
+cambiaron, argos antes que Gatus, y espera a que cada uno conteste en su puerto local. Si alguno no arranca, vuelve a la
+copia anterior todo lo que reemplazó y el run queda en rojo. Un deploy a la vez. Además, si mientras tanto main avanzó,
+el run no publica: así un run viejo no instala su binario encima del de un push más nuevo.
+
+**Por qué.** El runner llega al SSH de la HP por la tailnet; lo que puede hacer adentro lo limita la llave: un solo
+comando, siempre el mismo. El commit llega como texto y el script nunca ejecuta lo que trae el paquete: los servicios lo
+corren con su propio usuario. Comparar antes de reemplazar evita reiniciar un servicio cuya pieza no cambió. Esperar el
+puerto hace falta porque systemd da un servicio por iniciado apenas lanza el proceso, antes de que abra su puerto, lo
+mismo que apareció en la instalación (bitácora, 18/11). argos va primero para que Gatus, al arrancar con una config
+nueva, encuentre la entrada de avisos. Y la vuelta atrás es todo o nada para que la HP no quede nunca con un deploy a
+medias.
+
+## Qué comprueba el smoke test
+
+**Decisión.** Después del deploy, el runner pide la página por la tailnet, al 443 que publica `tailscale serve`: el
+mismo camino que la tablet. Comprueba tres cosas: que cada archivo de la página sea el de `servicio/web` en ese commit,
+que la fila de la Notebook diga "Gatus al día" y que las filas sean exactamente los sistemas de `gatus/config.yaml`, más
+la Notebook. No comprueba que los sistemas estén bien. El binario se compila sin el commit adentro (`-buildvcs=false` y
+`-trimpath`), con Go 1.27.4 fijo en `go.mod`.
+
+**Por qué.** El script ya comprobó que argos contesta adentro de la HP; el smoke prueba lo que va a ver la tablet. Que
+la Notebook diga "Gatus al día" confirma que Gatus está midiendo y argos lo lee, y que las filas coincidan con
+`config.yaml`, que Gatus está leyendo la config nueva. Un sistema caído en el momento de publicar no es una falla del
+deploy. Y sin el commit adentro, con la misma versión de Go, un push que no toca el código da el mismo binario y no
+reinicia argos. La página va embebida en argos, así que cambiarla cuenta como cambiar el código.
+
+## Los avisos en memoria se pierden al reiniciar argos
+
+**Decisión.** argos guarda en memoria los avisos que retiene durante un corte de internet en casa y los que esperan a
+que bottero responda. Si argos se reinicia, los pierde. Acepto esa pérdida, y está documentada en el README.
+
+**Por qué.** Un deploy solo reinicia argos si cambió su binario. El pipeline no llega a la HP durante un corte de
+internet, así que los avisos retenidos solo están en juego en los minutos justo después de que vuelve. Si Gatus manda
+una caída justo mientras argos se reinicia, la reintenta en el chequeo siguiente; una recuperación, en cambio, no la
+reintenta, y esa se pierde. Reiniciar Gatus no pierde ni duplica avisos: guarda las alertas disparadas en su base.
+Guardarlos en disco queda pendiente, en una carpeta de estado para argos (ver "Pendiente").
 
 ## Pendiente
 
@@ -200,4 +271,5 @@ en este proyecto.
   dos rompe una dirección del aislamiento. Bricka queda afuera hasta definir cómo administro los servidores de clientes.
 - **Endpoint de salud en Bricka**, para que el chequeo pruebe también la base de datos. Pedido en la planificación de
   Bricka.
-- **Avisos por bottero**, cuando esté listo.
+- **Avisos en disco.** Una carpeta de estado para argos, para que un reinicio no pierda los avisos retenidos ni los que
+  esperan a bottero.
