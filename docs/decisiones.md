@@ -77,9 +77,9 @@ panel no podría distinguir "sin internet" de "Gatus trabado".
 
 ## La notebook no se chequea a sí misma
 
-**Decisión.** La tarjeta de la Notebook no sale de un chequeo de Gatus. La arma argos: "Gatus al día" mientras haya
-mediciones recientes, y "Con fallas" si Gatus no responde o deja de medir. "Sin conexión con la notebook" lo decide la
-página, cuando fallan dos pedidos seguidos.
+**Decisión.** La fila de la Notebook no sale de un chequeo de Gatus. La arma argos: "arriba" mientras haya mediciones
+recientes, y "con fallas" si Gatus no responde o deja de medir. No tiene historial, latencia ni disponibilidad. "Sin
+conexión con la notebook" lo decide la página, cuando fallan dos pedidos seguidos.
 
 **Por qué.** Monitorearse a sí misma no prueba nada: si la HP se cae, no queda nadie para avisarlo. El único que puede
 notar que la HP no responde es el que está del otro lado, la tablet.
@@ -94,14 +94,18 @@ mientras se confirman.
 
 ## Movimiento en la página
 
-**Decisión.** Transiciones cortas (color u opacidad) solo cuando cambia un estado, siempre activas. La única animación
-constante corre durante 2,5 minutos después de un toque.
+**Decisión.** Los cambios de color son instantáneos, incluido el paso de toda la pantalla al tema de alerta. Lo único
+que se anima son tres parpadeos del estado de una fila cuando pasa a "caído", siempre activos. El corrimiento contra
+la retención de imagen (hasta 4 px cada 10 minutos) es un salto, sin transición. No hay animaciones constantes.
 
 **Por qué.** Lo medí: con animación constante, la tablet se estabilizó 2 °C más caliente y con un 14% más de corriente.
-Las transiciones por cambio de estado cuestan unos pocos cuadros cada tanto y son las que avisan de una caída.
+Lo único que tiene que llamar la atención es una caída, y los parpadeos van a saltos, sin cuadros intermedios: en una
+tablet que dibuja por software son seis cambios y no una animación entera. El rediseño sacó la única animación
+constante, el punto que latía en el pie, y con ella la regla de frenarla 2,5 minutos después de un toque.
 
-**Descartado.** Animaciones permanentes; detectar la bajada de brillo de la pantalla (ningún navegador se lo informa a
-una página).
+**Descartado.** Animaciones permanentes; transiciones de color al cambiar de estado (en esta tablet, pasar toda la
+pantalla al tema de alerta con transición es redibujarla entera durante varios cuadros); detectar la bajada de brillo
+de la pantalla (ningún navegador se lo informa a una página).
 
 ## La página se cuida sola
 
@@ -111,18 +115,60 @@ nueva.
 **Por qué.** Con 1 GB de RAM, Android cierra Firefox seguido. Si se reabre con la HP caída, la copia guardada muestra
 "Sin conexión con la notebook" en vez del error del navegador. Y después de un despliegue no hace falta tocar la tablet.
 
-## Disponibilidad de 7 días en cada tarjeta
+## Una fila por sistema
 
-**Decisión.** Cada tarjeta muestra la disponibilidad de los últimos 7 días que calcula Gatus, pedida cada 5 minutos y
-truncada a un decimal.
+**Decisión.** El panel pasó de tarjetas a una fila por sistema, con el diseño "Tablero" sobre el sistema Nocturne.
+Cada fila muestra nombre y estado, el historial, la latencia, la disponibilidad y hace cuánto fue el último chequeo.
+Arriba van un resumen de una línea, el indicador de internet y la hora. De 7 a 20 h, según el reloj de la tablet, usa
+el tema claro. Con algún sistema caído, toda la pantalla vira a bordó; "con fallas" sigue siendo un cuarto estado, en
+ámbar, que no la tiñe. La tipografía, Inter, va embebida en argos.
 
-**Por qué.** Truncar evita que 99,96% se muestre como 100%. Solo 7 días, para no cargar la tarjeta.
+**Por qué.** Quería un estilo más a mi gusto antes de sumar los datos de cada sistema, pensado para leerse de cerca, a
+menos de un metro. Las tarjetas apilaban de forma desordenada cada sistema nuevo que sumaba; en filas, cada uno ocupa
+su renglón con las mismas columnas que los demás. El tema claro se lee mejor de día, cuando la habitación recibe
+bastante luz natural. "Con fallas" se queda por lo mismo que en "Cuándo un sistema está caído": una falla suelta no es
+una caída, pero tampoco se esconde. Con la tipografía embebida, la tablet no le pide nada a nadie fuera de la notebook.
+
+## Historial de la última media hora
+
+**Decisión.** Cada fila muestra sus últimos 30 chequeos, una barra por chequeo: verde si salió bien, roja si falló, gris
+y corta si todavía no hay medición. Con chequeos cada 60 segundos, es la última media hora. argos le pide a Gatus una
+medición más de las que muestra: si fallaron todas, la caída empezó antes del historial y la fila dice "hace más de
+30 min".
+
+**Por qué.** Una barra por chequeo es el cambio mínimo: no hay que agrupar mediciones ni tocar la configuración de
+Gatus, que guarda 100 por chequeo. Cada barra es una medición real y no un resumen de varias.
+
+**Descartado.** Las dos horas del diseño, en 30 barras de 4 minutos: a una medición por minuto son 120, más de las 100
+que guarda Gatus, y cada barra tendría que resumir cuatro chequeos.
+
+## El resumen lo arma argos
+
+**Decisión.** El resumen del encabezado lo sigue redactando argos: manda el texto en tramos, cada uno con su tono, y la
+página solo los pinta. Orden: la notebook no mide, corte de internet, sistemas caídos y con fallas (o, si no hay,
+dominios por vencer) y al final los sistemas sin datos. Con todo bien dice "Todo arriba" y la cuenta de filas. "Sin
+conexión con la notebook" lo sigue decidiendo la página.
+
+**Por qué.** Hay tres avisos que no tienen fila y que solo argos puede dar: un dominio por vencer, la notebook que no
+mide y el corte de internet. Armando el resumen con las filas, la página no podría mostrarlos. Además, la tablet sigue
+recibiendo estados ya resueltos, como en "Gatus mide; la página es propia".
+
+## Disponibilidad de 30 días en cada fila
+
+**Decisión.** Cada fila muestra la disponibilidad de los últimos 30 días que calcula Gatus, pedida cada 5 minutos y
+truncada a dos decimales. Reemplaza a la de 7 días con un decimal.
+
+**Por qué.** En el diseño de filas, la disponibilidad tiene su propia columna y ya no carga la tarjeta, así que puede
+cubrir un período más largo. Con 30 días hacen falta dos decimales: con uno solo, una falla de un minuto y cuarenta
+fallas se verían igual, 99,9%. Truncar sigue evitando que 99,996% se muestre como 100%.
+
+**Descartado.** Seguir con 7 días y un decimal.
 
 ## Vencimiento de dominios
 
-**Decisión.** Un chequeo por dominio cada 24 horas, que avisa cuando faltan menos de 15 días. No tiene tarjeta: aparece
-en el cartel general, por debajo de cualquier sistema con problemas. Una consulta al registro que no se pudo hacer no
-cuenta como aviso.
+**Decisión.** Un chequeo por dominio cada 24 horas, que avisa cuando faltan menos de 15 días. No tiene fila: aparece en
+el resumen del encabezado, solo si no hay sistemas caídos ni con fallas. Una consulta al registro que no se pudo hacer
+no cuenta como aviso.
 
 **Por qué.** Un dominio vencido es una caída clásica y silenciosa, pero cambia una vez por año: no merece lugar fijo en
 la pantalla.

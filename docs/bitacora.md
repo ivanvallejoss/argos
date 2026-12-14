@@ -146,3 +146,39 @@ eso el Makefile la crea cada vez que despliega.
 
 **Qué me quedó.** Separar "copiar" de "instalar": la copia va a un lugar descartable y la instalación la hace una sola
 herramienta que fija dueño y permisos.
+
+## 14/12/2026 · El diseño nuevo contra lo que argos ya sabía
+
+**Qué pasó.** Las tarjetas apilaban de forma desordenada cada sistema nuevo, así que diseñé el panel de nuevo: una fila
+por sistema. Al llevarlo al código, el diseño chocaba con argos en cuatro puntos. No tenía el estado "con fallas". Su
+historial pedía dos horas, más de las mediciones que guarda Gatus. Mostraba la disponibilidad de 30 días en vez de 7. Y
+armaba el resumen en la página, con lo que se perdían los avisos de dominios, de la notebook que no mide y del corte de
+internet.
+
+**Qué hice.** Cerré esas cuatro decisiones antes de tocar el código (están en `decisiones.md`). Antes de publicarlo, el
+panel se probó con argos de verdad contra un Gatus falso, en nueve escenarios y a 1024×600. El cambio quedó
+desactualizado porque en el medio entró el pipeline: se rehízo sobre el commit nuevo y pasó los verbos del pipeline y su
+prueba de humo. Lo publicó el pipeline y se vio bien en la tablet.
+
+**Qué me quedó.** Un diseño hecho aparte trae supuestos sobre los datos que el sistema no siempre cumple: conviene
+compararlo con lo que el sistema ya decidió antes de escribir código.
+
+## 14/12/2026 · La tablet se quedó sin SSH y sin Tailscale
+
+**Qué pasó.** No podía entrar a la tablet por SSH y tampoco estaba en la tailnet. No sé por qué se cayeron. Lo más
+probable es que Android haya cerrado Termux y Tailscale para liberar memoria, pero no está confirmado. Con Termux
+cerrado, `sshd` se va con él y no vuelve solo.
+
+**Qué hice.** Abrí Termux en la tablet, levanté `sshd` y entré desde la computadora por la red de casa. Instalé
+termux-services y dejé `sshd` como servicio (`sv-enable sshd`): si se cae, se vuelve a levantar, y si Android cierra
+Termux, alcanza con abrirlo para que arranque solo. Tailscale lo reconecté sin tocar la tablet, desde esa misma sesión,
+con el intent que expone la app:
+
+    am broadcast -n com.tailscale.ipn/.IPNReceiver -a com.tailscale.ipn.CONNECT_VPN
+
+Después el panel volvió a cargar. Para que no se repita, activé `termux-wake-lock`, saqué a [Termux y Tailscale] de la
+optimización de batería y [revisé que la VPN siguiera como siempre activa / reactivé la VPN siempre activa, que se había
+desactivado]. Termux:Boot, para que `sshd` vuelva también después de un reinicio, [queda pendiente / no lo instalé].
+
+**Qué me quedó.** En una tablet de 1 GB, que algo siga corriendo en segundo plano lo decide Android, no yo. Lo que sí
+puedo hacer es que vuelva solo, o con un solo toque.
