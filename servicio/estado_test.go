@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -48,6 +49,27 @@ func tarjeta(t *testing.T, r Respuesta, nombre string) Tarjeta {
 	return Tarjeta{}
 }
 
+// resumen junta los tramos del encabezado como los muestra la página.
+func resumen(g General) string {
+	textos := make([]string, len(g.Partes))
+	for i, p := range g.Partes {
+		textos[i] = p.Texto
+	}
+	return strings.Join(textos, " · ")
+}
+
+// tonos lista el tono de cada tramo, "-" para el normal.
+func tonos(g General) string {
+	ts := make([]string, len(g.Partes))
+	for i, p := range g.Partes {
+		ts[i] = string(p.Tono)
+		if p.Tono == TonoNormal {
+			ts[i] = "-"
+		}
+	}
+	return strings.Join(ts, " ")
+}
+
 func TestTodoFunciona(t *testing.T) {
 	eps := append(controlesOK(),
 		ep(grupoSistemas, "VPS", serie(5*time.Second, true, true, true)),
@@ -56,7 +78,8 @@ func TestTodoFunciona(t *testing.T) {
 	)
 	r := calcular(leida(eps...), ahoraPrueba, reglasPorDefecto)
 
-	if r.General.Estado != EstadoOK || r.General.Titulo != "Todo funciona" {
+	// Cuenta también la notebook: 4 filas.
+	if r.General.Estado != EstadoOK || resumen(r.General) != "Todo arriba · 4 de 4" || tonos(r.General) != "- secundario" {
 		t.Fatalf("general = %+v", r.General)
 	}
 	if r.Internet != EstadoOK {
@@ -76,11 +99,12 @@ func TestTodoFunciona(t *testing.T) {
 		}
 	}
 	b := tarjeta(t, r, "Bricka")
-	if b.Detalle != "HTTP 200 · 180 ms" || b.HaceS != 15 || len(b.Historial) != 3 {
+	if b.Detalle != "HTTP 200 · 180 ms" || b.HaceS != 15 || b.LatenciaMs != 180 || b.DesdeS != -1 || len(b.Historial) != 3 {
 		t.Fatalf("bricka = %+v", b)
 	}
 	// La última medición de Gatus es la del VPS, hace 5 s.
-	if n := tarjeta(t, r, "Notebook"); n.Estado != EstadoOK || n.Detalle != "Gatus al día" || n.HaceS != 5 || len(n.Historial) != 0 {
+	n := tarjeta(t, r, "Notebook")
+	if n.Estado != EstadoOK || n.Detalle != "Gatus al día" || n.HaceS != 5 || n.LatenciaMs != -1 || n.DesdeS != -1 || len(n.Historial) != 0 {
 		t.Fatalf("notebook = %+v", n)
 	}
 }
@@ -92,14 +116,64 @@ func TestUnaFallaEsFallandoYTresEsCaido(t *testing.T) {
 	)
 	r := calcular(leida(eps...), ahoraPrueba, reglasPorDefecto)
 
-	if c := tarjeta(t, r, "VPS"); c.Estado != EstadoFallando || c.Detalle != "Sin respuesta" {
+	// La racha de fallas empieza en la primera falla, no en la última medición.
+	if c := tarjeta(t, r, "VPS"); c.Estado != EstadoFallando || c.Detalle != "Sin respuesta" || c.DesdeS != 5 || c.LatenciaMs != -1 {
 		t.Fatalf("vps = %+v", c)
 	}
-	if c := tarjeta(t, r, "Bricka"); c.Estado != EstadoCaido {
+	if c := tarjeta(t, r, "Bricka"); c.Estado != EstadoCaido || c.DesdeS != 125 || c.DesdeMas {
 		t.Fatalf("bricka = %+v", c)
 	}
-	if r.General.Estado != EstadoCaido || r.General.Titulo != "Caído: Bricka" || r.General.Detalle != "Con fallas: VPS" {
+	if r.General.Estado != EstadoCaido || resumen(r.General) != "Bricka caído · VPS con fallas" || tonos(r.General) != "caido fallando" {
 		t.Fatalf("general = %+v", r.General)
+	}
+}
+
+func TestCaidaMasLargaQueElHistorial(t *testing.T) {
+	// argos lee una medición más que el historial. Si fallaron todas, la caída
+	// empezó antes y el valor es un mínimo: "hace más de 30 min".
+	fallas := make([]bool, reglasPorDefecto.Historial+1)
+	eps := append(controlesOK(), ep(grupoSistemas, "VPS", serie(5*time.Second, fallas...)))
+	r := calcular(leida(eps...), ahoraPrueba, reglasPorDefecto)
+	c := tarjeta(t, r, "VPS")
+	if c.Estado != EstadoCaido || c.DesdeS != 5+30*60 || !c.DesdeMas || len(c.Historial) != reglasPorDefecto.Historial {
+		t.Fatalf("vps = %+v", c)
+	}
+
+	// Si Gatus no tiene más mediciones que esas, la caída empezó con la primera.
+	fallas = make([]bool, reglasPorDefecto.Historial)
+	eps = append(controlesOK(), ep(grupoSistemas, "VPS", serie(5*time.Second, fallas...)))
+	r = calcular(leida(eps...), ahoraPrueba, reglasPorDefecto)
+	if c := tarjeta(t, r, "VPS"); c.DesdeS != 5+29*60 || c.DesdeMas {
+		t.Fatalf("vps = %+v", c)
+	}
+}
+
+func TestVariosCaidosSeCuentanYSinDatosVaAlFinal(t *testing.T) {
+	eps := append(controlesOK(),
+		ep(grupoSistemas, "VPS", serie(5*time.Second, false, false, false)),
+		ep(grupoSistemas, "Bricka", serie(5*time.Second, false, false, false)),
+		ep(grupoSistemas, "bottero", serie(4*time.Minute, true)),
+	)
+	r := calcular(leida(eps...), ahoraPrueba, reglasPorDefecto)
+	if r.General.Estado != EstadoCaido || resumen(r.General) != "2 caídos · bottero sin datos" || tonos(r.General) != "caido tenue" {
+		t.Fatalf("general = %+v", r.General)
+	}
+	if c := tarjeta(t, r, "bottero"); c.Estado != EstadoSinDato || c.Detalle != "medición vieja" || c.DesdeS != -1 {
+		t.Fatalf("bottero = %+v", c)
+	}
+}
+
+func TestSoloSinDatosNoEsAlerta(t *testing.T) {
+	eps := append(controlesOK(),
+		ep(grupoSistemas, "VPS", serie(5*time.Second, true)),
+		ep(grupoSistemas, "bottero", nil),
+	)
+	r := calcular(leida(eps...), ahoraPrueba, reglasPorDefecto)
+	if r.General.Estado != EstadoSinDato || resumen(r.General) != "bottero sin datos" {
+		t.Fatalf("general = %+v", r.General)
+	}
+	if c := tarjeta(t, r, "bottero"); c.Detalle != "todavía sin medir" {
+		t.Fatalf("bottero = %+v", c)
 	}
 }
 
@@ -109,10 +183,10 @@ func TestLentoMuestraCodigoYTiempo(t *testing.T) {
 	lento[1].Duracion = int64(3500 * time.Millisecond)
 	eps := append(controlesOK(), ep(grupoSistemas, "Bricka", lento))
 	r := calcular(leida(eps...), ahoraPrueba, reglasPorDefecto)
-	if c := tarjeta(t, r, "Bricka"); c.Estado != EstadoFallando || c.Detalle != "HTTP 200 · 3500 ms" {
+	if c := tarjeta(t, r, "Bricka"); c.Estado != EstadoFallando || c.Detalle != "HTTP 200 · 3500 ms" || c.LatenciaMs != -1 {
 		t.Fatalf("bricka = %+v", c)
 	}
-	if r.General.Estado != EstadoFallando || r.General.Titulo != "Con fallas: Bricka" {
+	if r.General.Estado != EstadoFallando || resumen(r.General) != "Bricka con fallas" {
 		t.Fatalf("general = %+v", r.General)
 	}
 }
@@ -128,10 +202,10 @@ func TestSinInternetNoDaLosSistemasPorCaidos(t *testing.T) {
 	if r.Internet != EstadoCaido {
 		t.Fatalf("internet = %s", r.Internet)
 	}
-	if r.General.Estado != EstadoSinInternet {
+	if r.General.Estado != EstadoSinInternet || resumen(r.General) != "Se cortó internet en casa · no se puede medir" {
 		t.Fatalf("general = %+v", r.General)
 	}
-	if c := tarjeta(t, r, "VPS"); c.Estado != EstadoSinDato {
+	if c := tarjeta(t, r, "VPS"); c.Estado != EstadoSinDato || c.Detalle != "sin internet" || c.DesdeS != -1 {
 		t.Fatalf("vps = %+v", c)
 	}
 }
@@ -154,7 +228,7 @@ func TestMedicionesViejasEsNoMide(t *testing.T) {
 		ep(grupoSistemas, "VPS", serie(4*time.Minute, true)),
 	)
 	r := calcular(leida(eps...), ahoraPrueba, reglasPorDefecto)
-	if r.General.Estado != EstadoNoMide || r.General.Detalle != "Gatus no está midiendo" {
+	if r.General.Estado != EstadoNoMide || resumen(r.General) != "La notebook no mide · Gatus no está midiendo" {
 		t.Fatalf("general = %+v", r.General)
 	}
 	if c := tarjeta(t, r, "VPS"); c.Estado != EstadoSinDato {
@@ -168,7 +242,7 @@ func TestMedicionesViejasEsNoMide(t *testing.T) {
 
 func TestGatusNuncaRespondio(t *testing.T) {
 	r := calcular(lectura{gatusFallo: true}, ahoraPrueba, reglasPorDefecto)
-	if r.General.Estado != EstadoNoMide || r.General.Detalle != "Gatus no responde" {
+	if r.General.Estado != EstadoNoMide || resumen(r.General) != "La notebook no mide · Gatus no responde" {
 		t.Fatalf("general = %+v", r.General)
 	}
 	if len(r.Sistemas) != 1 || r.Sistemas[0].Nombre != "Notebook" || r.Sistemas[0].HaceS != -1 {
@@ -199,7 +273,7 @@ func TestResultadosDesordenadosUsaElMasNuevo(t *testing.T) {
 }
 
 func TestHistorialRecortado(t *testing.T) {
-	exitos := make([]bool, 30)
+	exitos := make([]bool, 40)
 	for i := range exitos {
 		exitos[i] = i%2 == 0
 	}
@@ -217,18 +291,18 @@ func TestDisponibilidadEnLaTarjeta(t *testing.T) {
 		gatusEndpoint{Grupo: grupoSistemas, Nombre: "ivanvallejos.dev", Clave: "sistemas_ivanvallejos-dev", Resultados: serie(5*time.Second, true)},
 	)
 	l := leida(eps...)
-	// 99,96% no se redondea a 100: se trunca a 99,9.
-	l.disponibilidad = map[string]float64{"sistemas_bricka": 0.998611, "sistemas_vps": 1, "sistemas_ivanvallejos-dev": 0.9996}
+	// 99,996% no se redondea a 100: se trunca a 99,99.
+	l.disponibilidad = map[string]float64{"sistemas_bricka": 0.998611, "sistemas_vps": 1, "sistemas_ivanvallejos-dev": 0.99996}
 	r := calcular(l, ahoraPrueba, reglasPorDefecto)
 
-	casos := map[string]float64{"Bricka": 99.8, "VPS": 100, "ivanvallejos.dev": 99.9}
+	casos := map[string]float64{"Bricka": 99.86, "VPS": 100, "ivanvallejos.dev": 99.99}
 	for nombre, quiero := range casos {
 		c := tarjeta(t, r, nombre)
-		if c.Disponibilidad7d == nil || *c.Disponibilidad7d != quiero {
-			t.Errorf("%s: disponibilidad = %v, quiero %v", nombre, c.Disponibilidad7d, quiero)
+		if c.Disponibilidad30d == nil || *c.Disponibilidad30d != quiero {
+			t.Errorf("%s: disponibilidad = %v, quiero %v", nombre, c.Disponibilidad30d, quiero)
 		}
 	}
-	if n := tarjeta(t, r, "Notebook"); n.Disponibilidad7d != nil {
+	if n := tarjeta(t, r, "Notebook"); n.Disponibilidad30d != nil {
 		t.Fatalf("la notebook no tiene disponibilidad: %+v", n)
 	}
 }
@@ -236,7 +310,7 @@ func TestDisponibilidadEnLaTarjeta(t *testing.T) {
 func TestSinDisponibilidadNoSeInventa(t *testing.T) {
 	eps := append(controlesOK(), gatusEndpoint{Grupo: grupoSistemas, Nombre: "VPS", Clave: "sistemas_vps", Resultados: serie(5*time.Second, true)})
 	r := calcular(leida(eps...), ahoraPrueba, reglasPorDefecto)
-	if c := tarjeta(t, r, "VPS"); c.Disponibilidad7d != nil {
+	if c := tarjeta(t, r, "VPS"); c.Disponibilidad30d != nil {
 		t.Fatalf("vps = %+v", c)
 	}
 }

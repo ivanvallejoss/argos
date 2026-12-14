@@ -7,7 +7,7 @@ import (
 )
 
 // Vencimiento de dominios: chequeos del grupo "dominios", uno por día. No tienen
-// tarjeta propia; aparecen en el cartel general solo cuando falta poco.
+// fila propia; aparecen en el resumen del encabezado solo cuando falta poco.
 
 const grupoDominios = "dominios"
 
@@ -84,17 +84,11 @@ func (a avisoDominio) vence() string {
 	return fmt.Sprintf("vence en %d días", dias)
 }
 
-// generalDominios arma el cartel para uno o más dominios por vencer.
-func generalDominios(avisos []avisoDominio) General {
-	if len(avisos) == 1 {
-		texto := avisos[0].vence()
-		return General{EstadoFallando, "Con fallas: dominio de " + avisos[0].nombre, strings.ToUpper(texto[:1]) + texto[1:]}
-	}
-	nombres := make([]string, len(avisos))
-	detalles := make([]string, len(avisos))
+// partesDominios arma un tramo del resumen por cada dominio por vencer.
+func partesDominios(avisos []avisoDominio) []Parte {
+	partes := make([]Parte, len(avisos))
 	for i, a := range avisos {
-		nombres[i] = a.nombre
-		detalles[i] = a.nombre + " " + a.vence()
+		partes[i] = Parte{"Dominio de " + a.nombre + " " + a.vence(), TonoFallando}
 	}
-	return General{EstadoFallando, "Con fallas: dominios de " + strings.Join(nombres, ", "), strings.Join(detalles, " · ")}
+	return partes
 }

@@ -1,12 +1,21 @@
 'use strict';
 
-// Guarda la página (no los datos) para que, si la app se recarga con la
-// notebook caída, muestre "Sin conexión con la notebook" en vez del error de
-// Firefox. Siempre intenta la red primero: con la notebook disponible llega la
+// Guarda la página y sus fuentes (no los datos) para que, si la app se recarga
+// con la notebook caída, muestre "Sin conexión con la notebook" en vez del error
+// de Firefox. Siempre intenta la red primero: con la notebook disponible llega la
 // versión nueva.
 
 const CACHE = 'argos';
-const PAGINA = ['/', '/estilos.css', '/panel.js', '/manifest.webmanifest', '/iconos/192.png'];
+const PAGINA = [
+  '/',
+  '/estilos.css',
+  '/panel.js',
+  '/manifest.webmanifest',
+  '/iconos/192.png',
+  '/fonts/Inter-Regular.woff2',
+  '/fonts/Inter-Medium.woff2',
+  '/fonts/Inter-SemiBold.woff2',
+];
 const ESPERA_RED_MS = 5000;
 
 self.addEventListener('install', (evento) => {

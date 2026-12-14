@@ -14,7 +14,7 @@ import (
 
 // Solo los campos de la API de Gatus que usa el panel (Gatus v5):
 //   GET /api/v1/endpoints/statuses             → estados y últimos resultados
-//   GET /api/v1/endpoints/{clave}/uptimes/7d   → disponibilidad, de 0 a 1 en texto plano
+//   GET /api/v1/endpoints/{clave}/uptimes/30d  → disponibilidad, de 0 a 1 en texto plano
 
 type gatusResultado struct {
 	HTTPStatus int       `json:"status"`   // 0 si no hubo respuesta HTTP (ping, DNS, sin conexión)
@@ -70,7 +70,7 @@ func (c *clienteGatus) estados(ctx context.Context, porEndpoint int) ([]gatusEnd
 	return endpoints, nil
 }
 
-// disponibilidad pide la fracción de chequeos exitosos de un período ("7d").
+// disponibilidad pide la fracción de chequeos exitosos de un período ("30d").
 func (c *clienteGatus) disponibilidad(ctx context.Context, clave, periodo string) (float64, error) {
 	u := c.base + "/api/v1/endpoints/" + url.PathEscape(clave) + "/uptimes/" + periodo
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)

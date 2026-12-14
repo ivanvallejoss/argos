@@ -25,17 +25,16 @@ func TestDominioAlDiaNoAparece(t *testing.T) {
 	if r.General.Estado != EstadoOK {
 		t.Fatalf("general = %+v", r.General)
 	}
-	if len(r.Sistemas) != 2 { // Bricka y la Notebook: el dominio no suma tarjeta
+	if len(r.Sistemas) != 2 { // Bricka y la Notebook: el dominio no suma fila
 		t.Fatalf("tarjetas = %+v", r.Sistemas)
 	}
 }
 
-func TestDominioPorVencerVaAlCartel(t *testing.T) {
+func TestDominioPorVencerVaAlResumen(t *testing.T) {
 	eps := append(sistemasOK(), dominio("Bricka", 3*time.Hour, false, "[DOMAIN_EXPIRATION] (287h12m) > 360h"))
 	r := calcular(leida(eps...), ahoraPrueba, reglasPorDefecto)
-	quiero := General{EstadoFallando, "Con fallas: dominio de Bricka", "Vence en 11 días"}
-	if r.General != quiero {
-		t.Fatalf("general = %+v, quiero %+v", r.General, quiero)
+	if r.General.Estado != EstadoFallando || resumen(r.General) != "Dominio de Bricka vence en 11 días" || tonos(r.General) != "fallando" {
+		t.Fatalf("general = %+v", r.General)
 	}
 }
 
@@ -45,9 +44,8 @@ func TestVariosDominiosPorVencer(t *testing.T) {
 		dominio("ivanvallejos.dev", 3*time.Hour, false, "[DOMAIN_EXPIRATION] (10h) > 360h"),
 	)
 	r := calcular(leida(eps...), ahoraPrueba, reglasPorDefecto)
-	quiero := General{EstadoFallando, "Con fallas: dominios de Bricka, ivanvallejos.dev",
-		"Bricka vence en 1 día · ivanvallejos.dev vence en menos de 1 día"}
-	if r.General != quiero {
+	quiero := "Dominio de Bricka vence en 1 día · Dominio de ivanvallejos.dev vence en menos de 1 día"
+	if r.General.Estado != EstadoFallando || resumen(r.General) != quiero {
 		t.Fatalf("general = %+v", r.General)
 	}
 }
@@ -66,7 +64,7 @@ func TestPorVencerAunqueElSitioNoResponda(t *testing.T) {
 	eps := append(sistemasOK(), dominio("Bricka", 3*time.Hour, false, "[DOMAIN_EXPIRATION] (287h12m) > 360h",
 		"Get \"https://ejemplo.com\": dial tcp: connection refused"))
 	r := calcular(leida(eps...), ahoraPrueba, reglasPorDefecto)
-	if r.General.Titulo != "Con fallas: dominio de Bricka" || r.General.Detalle != "Vence en 11 días" {
+	if resumen(r.General) != "Dominio de Bricka vence en 11 días" {
 		t.Fatalf("general = %+v", r.General)
 	}
 }
@@ -85,7 +83,7 @@ func TestSistemaCaidoTienePrioridadSobreDominio(t *testing.T) {
 		dominio("ivanvallejos.dev", 3*time.Hour, false, "[DOMAIN_EXPIRATION] (287h12m) > 360h"),
 	)
 	r := calcular(leida(eps...), ahoraPrueba, reglasPorDefecto)
-	if r.General.Estado != EstadoCaido || r.General.Titulo != "Caído: Bricka" {
+	if r.General.Estado != EstadoCaido || resumen(r.General) != "Bricka caído" {
 		t.Fatalf("general = %+v", r.General)
 	}
 }
@@ -94,16 +92,16 @@ func TestTextosDeVencimiento(t *testing.T) {
 	casos := []struct {
 		condicion, quiero string
 	}{
-		{"[DOMAIN_EXPIRATION] (-48h) > 360h", "Venció"},
-		{"[DOMAIN_EXPIRATION] (359h) > 360h", "Vence en 14 días"},
-		{"[DOMAIN_EXPIRATION] > 360h", "Vence pronto"}, // sin el valor resuelto
-		{"algo inesperado", "Vence pronto"},
+		{"[DOMAIN_EXPIRATION] (-48h) > 360h", "Dominio de Bricka venció"},
+		{"[DOMAIN_EXPIRATION] (359h) > 360h", "Dominio de Bricka vence en 14 días"},
+		{"[DOMAIN_EXPIRATION] > 360h", "Dominio de Bricka vence pronto"}, // sin el valor resuelto
+		{"algo inesperado", "Dominio de Bricka vence pronto"},
 	}
 	for _, c := range casos {
 		eps := append(sistemasOK(), dominio("Bricka", time.Hour, false, c.condicion))
 		r := calcular(leida(eps...), ahoraPrueba, reglasPorDefecto)
-		if r.General.Detalle != c.quiero {
-			t.Errorf("%q → %q, quiero %q", c.condicion, r.General.Detalle, c.quiero)
+		if resumen(r.General) != c.quiero {
+			t.Errorf("%q → %q, quiero %q", c.condicion, resumen(r.General), c.quiero)
 		}
 	}
 }

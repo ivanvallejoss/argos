@@ -1,9 +1,10 @@
 <!doctype html>
-<html lang="es">
+<html lang="es" data-theme="night">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f1113">
+  <!-- El panel mide 1024×600: el navegador ajusta ese ancho a la pantalla. -->
+  <meta name="viewport" content="width=1024, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#161826">
   <title>Argos</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/iconos/192.png">
@@ -12,16 +13,24 @@
 </head>
 <body>
   <main class="panel">
-    <header id="general" class="general" data-estado="cargando">
-      <h1 id="titulo">Cargando…</h1>
-      <p id="detalle"></p>
+    <header class="head">
+      <div>
+        <div class="brand">ARGOS</div>
+        <div id="resumen" class="summary"><span class="meh">Cargando…</span></div>
+      </div>
+      <div class="head-right">
+        <div id="internet" class="net" data-state="sin_dato"><span class="dot"></span><span class="txt">Internet</span></div>
+        <div id="reloj" class="clock">--:--</div>
+      </div>
     </header>
-    <section id="sistemas" class="sistemas"></section>
-    <footer class="pie">
-      <span id="latido" class="latido" aria-hidden="true"></span>
-      <span id="actualizado">Sin datos todavía</span>
-      <span id="modo" class="modo"></span>
-    </footer>
+    <div class="cols">
+      <div>Sistema</div>
+      <div>Últimos 30 min</div>
+      <div class="num">Latencia</div>
+      <div class="num">Uptime 30 d</div>
+      <div class="num">Chequeo</div>
+    </div>
+    <section id="filas" class="rows"></section>
   </main>
 </body>
 </html>

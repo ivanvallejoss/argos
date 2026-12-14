@@ -42,6 +42,20 @@ func TestLeeElFormatoRealDeGatus(t *testing.T) {
 	}
 }
 
+func TestPideUnaMedicionMasQueElHistorial(t *testing.T) {
+	var pedido string
+	gatus := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pedido = r.URL.RequestURI()
+		io.WriteString(w, "[]")
+	}))
+	defer gatus.Close()
+	_, a := servidorDePrueba(t, gatus.URL)
+	a.leer(context.Background())
+	if quiero := "/api/v1/endpoints/statuses?page=1&pageSize=31"; pedido != quiero {
+		t.Fatalf("pedido = %s, quiero %s", pedido, quiero)
+	}
+}
+
 func servidorDePrueba(t *testing.T, gatusURL string) (*httptest.Server, *app) {
 	t.Helper()
 	web, err := fs.Sub(webEmbebida, "web")
@@ -98,7 +112,7 @@ func TestGatusCaidoConservaYLuegoNoMide(t *testing.T) {
 	defer resp.Body.Close()
 	var r Respuesta
 	_ = json.NewDecoder(resp.Body).Decode(&r)
-	if r.General.Estado != EstadoNoMide || r.General.Detalle != "Gatus no responde" {
+	if r.General.Estado != EstadoNoMide || resumen(r.General) != "La notebook no mide · Gatus no responde" {
 		t.Fatalf("general = %+v", r.General)
 	}
 }
@@ -115,6 +129,7 @@ func TestArchivosDeLaPagina(t *testing.T) {
 		{"/estilos.css", "GET", 200, "text/css"},
 		{"/manifest.webmanifest", "GET", 200, "application/manifest+json"},
 		{"/iconos/192.png", "GET", 200, "image/png"},
+		{"/fonts/Inter-Regular.woff2", "GET", 200, "font/woff2"},
 		{"/iconos/", "GET", 404, ""},
 		{"/api/estado", "POST", 405, ""},
 		{"/no-existe", "GET", 404, ""},
@@ -147,7 +162,7 @@ func TestLeeLaDisponibilidadDeCadaSistema(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/endpoints/statuses":
 			io.WriteString(w, estados)
-		case "/api/v1/endpoints/sistemas_bricka/uptimes/7d":
+		case "/api/v1/endpoints/sistemas_bricka/uptimes/30d":
 			pedidos = append(pedidos, r.URL.Path)
 			io.WriteString(w, "0.998611")
 		default:
@@ -178,11 +193,11 @@ func TestLeeLaDisponibilidadDeCadaSistema(t *testing.T) {
 	for _, c := range r.Sistemas {
 		switch c.Nombre {
 		case "Bricka":
-			if c.Disponibilidad7d == nil || *c.Disponibilidad7d != 99.8 {
+			if c.Disponibilidad30d == nil || *c.Disponibilidad30d != 99.86 {
 				t.Fatalf("bricka = %+v", c)
 			}
 		case "VPS", "Notebook":
-			if c.Disponibilidad7d != nil {
+			if c.Disponibilidad30d != nil {
 				t.Fatalf("%s no debería tener disponibilidad: %+v", c.Nombre, c)
 			}
 		}
@@ -201,7 +216,7 @@ func TestDisponibilidadInvalidaEsError(t *testing.T) {
 		gatus := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			io.WriteString(w, cuerpo)
 		}))
-		if _, err := nuevoClienteGatus(gatus.URL).disponibilidad(context.Background(), "sistemas_vps", "7d"); err == nil {
+		if _, err := nuevoClienteGatus(gatus.URL).disponibilidad(context.Background(), "sistemas_vps", "30d"); err == nil {
 			t.Errorf("%q debería ser error", cuerpo)
 		}
 		gatus.Close()
@@ -211,7 +226,7 @@ func TestDisponibilidadInvalidaEsError(t *testing.T) {
 func TestDisponibilidadEsperaLaPrimeraLecturaDeGatus(t *testing.T) {
 	ahora := time.Now().UTC().Format(time.RFC3339)
 	gatus := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/uptimes/7d") {
+		if strings.HasSuffix(r.URL.Path, "/uptimes/30d") {
 			io.WriteString(w, "1.000000")
 			return
 		}

@@ -44,7 +44,9 @@ func (a *app) leer(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	anterior := a.ultima.Load()
-	endpoints, err := a.gatus.estados(ctx, a.reglas.Historial)
+	// Una medición más que el historial: si fallaron todas, la caída empezó
+	// antes de lo que muestra la fila.
+	endpoints, err := a.gatus.estados(ctx, a.reglas.Historial+1)
 	if err != nil {
 		if !anterior.gatusFallo {
 			a.log.Warn("no se pudo leer Gatus", "error", err)
@@ -83,9 +85,9 @@ func (a *app) leerCadaTanto(ctx context.Context, cada time.Duration) {
 	}
 }
 
-// leerDisponibilidad pide la disponibilidad de 7 días de cada sistema. Si
+// leerDisponibilidad pide la disponibilidad de 30 días de cada sistema. Si
 // falla para alguno, conserva el valor anterior: cambia despacio y no vale la
-// pena que la tarjeta parpadee.
+// pena que la fila parpadee.
 func (a *app) leerDisponibilidad(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -96,7 +98,7 @@ func (a *app) leerDisponibilidad(ctx context.Context) {
 		if ep.Grupo != grupoSistemas || ep.Clave == "" {
 			continue
 		}
-		v, err := a.gatus.disponibilidad(ctx, ep.Clave, "7d")
+		v, err := a.gatus.disponibilidad(ctx, ep.Clave, "30d")
 		if err != nil {
 			if errPrimero == nil {
 				errPrimero = err

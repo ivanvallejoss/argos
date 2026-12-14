@@ -14,8 +14,10 @@ import (
 //go:embed web
 var webEmbebida embed.FS
 
+// Tipos que no dependen de la tabla de la máquina donde corre.
 func init() {
 	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
+	_ = mime.AddExtensionType(".woff2", "font/woff2")
 }
 
 // Todo sale de la notebook: la política de seguridad del navegador bloquea

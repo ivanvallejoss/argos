@@ -1,237 +1,293 @@
 /*
  * Argos: panel para la Tab M7 (1024×600, Firefox con dibujado por software).
- * Reglas de movimiento:
- *   - Transiciones cortas solo cuando cambia un estado (color u opacidad).
- *   - Animaciones constantes solo con body.activo (hasta 2,5 min después de un toque).
- *   - body.quieto (modo medición) apaga todo.
+ * Diseño «Tablero» sobre Nocturne: una fila por sistema, lectura de cerca.
+ *
+ * Rendimiento (Mali-400): sin blur, backdrop-filter, filter ni sombras, y nada
+ * de opacidades animadas. Los colores salen todos de variables: nunca blanco ni
+ * negro puros.
+ *
+ * Movimiento: el cambio de tema (noche, día, alerta) es instantáneo. Lo único
+ * que se anima son tres parpadeos del estado de una fila cuando pasa a caído,
+ * siempre activos: son los que avisan.
  */
 
+@font-face { font-family: "Inter"; font-weight: 400; font-display: swap; src: url("fonts/Inter-Regular.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-weight: 500; font-display: swap; src: url("fonts/Inter-Medium.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-weight: 600; font-display: swap; src: url("fonts/Inter-SemiBold.woff2") format("woff2"); }
+
+/* Noche (por defecto) */
 :root {
-  --fondo: #0f1113;
-  --tarjeta: #1b1e22;
-  --texto: #e8eaed;
-  --tenue: #9aa0a6;
+  --bg: #161826;
+  --text: #e9e9ed;
+  --muted: #9397ab;
+  --faint: #75798c;
+  --rule: #2e3140;
+  --brand: #9184d9;
+  --up: #5cc9a0;
+  --up-bar: #3a6b5c;
+  --warn: #e8b45a;
+  --down: #f0776b;
+  --none: #8a8ea3;
+  --none-bar: #2e3140;
 
-  /* Fondos del cartel general (texto blanco encima) */
-  --cartel-ok: #1b6e3c;
-  --cartel-fallando: #8a5a00;
-  --cartel-caido: #b3261e;
-  --cartel-sin-internet: #2a5699;
-  --cartel-no-mide: #5a3e8f;
-  --cartel-gris: #3c4043;
-
-  /* Texto y bordes de las tarjetas */
-  --ok: #5fd38d;
-  --fallando: #f2b84b;
-  --caido: #ff7a6e;
-  --sin-dato: #a8adb3;
-
-  --historial-ok: #3fae6c;
-  --historial-falla: #e0574c;
-  --historial-vacio: #2a2e33;
-
-  --cambio: 0.3s ease-out;
+  --pad-x: 28px;
+  --row-h: 84px; /* con más de 5 filas se achican solas hasta llenar la pantalla */
+  --cols: 230px minmax(0, 1fr) 76px 92px 92px;
+  --font: "Inter", system-ui, "Roboto", sans-serif;
 }
+
+/* Día: de 7 a 20 h según el reloj de la tablet (panel.js) */
+:root[data-theme="day"] {
+  --bg: #eef0f8;
+  --text: #161826;
+  --muted: #595d6c;
+  --faint: #595d6c;
+  --rule: #d3d6e4;
+  --brand: #5d5294;
+  --up: #1f8a62;
+  --up-bar: #9ccfb9;
+  --warn: #a06400;
+  --down: #c8473c;
+  --none: #75798c;
+  --none-bar: #d3d6e4;
+}
+
+/* Alerta: algún sistema caído → toda la pantalla vira (noche) */
+:root[data-alert] {
+  --bg: #24161c;
+  --muted: #a8939c;
+  --faint: #8a7880;
+  --rule: #402c35;
+  --brand: #f0776b;
+  --up-bar: #3d5a4e;
+  --none: #a8939c;
+  --none-bar: #402c35;
+}
+
+/* Alerta de día */
+:root[data-theme="day"][data-alert] {
+  --bg: #f8e9e7;
+  --muted: #6b5358;
+  --faint: #6b5358;
+  --rule: #e6cfcc;
+  --brand: #c8473c;
+  --up-bar: #a9cdb9;
+  --none: #7a6468;
+  --none-bar: #e6cfcc;
+}
+
+* { box-sizing: border-box; }
 
 html,
 body {
   margin: 0;
   height: 100%;
-  background: var(--fondo);
-  color: var(--texto);
-  font-family: system-ui, Roboto, sans-serif;
-  -webkit-text-size-adjust: 100%;
+  overflow: hidden;
+  background: var(--bg);
 }
 
 body {
-  overflow: hidden;
+  color: var(--text);
+  font: 400 15px/1.3 var(--font);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
   user-select: none;
+  cursor: none;
 }
 
-/* El alto real depende de las barras de Android que Firefox deja visibles. */
+/* Contenedor; panel.js lo desplaza hasta 4 px cada 10 min (anti-retención). */
 .panel {
-  box-sizing: border-box;
-  height: 100vh;
-  height: 100dvh;
-  padding: 10px;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  gap: 10px;
-}
-
-/* --- Cartel general --------------------------------------------------------- */
-
-.general {
-  border-radius: 14px;
-  padding: 12px 20px;
-  background: var(--cartel-gris);
-  color: #fff;
-  transition: background-color var(--cambio);
-}
-
-.general h1 {
-  margin: 0;
-  font-size: 40px;
-  line-height: 1.15;
-  font-weight: 700;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.general p {
-  margin: 2px 0 0;
-  font-size: 20px;
-  line-height: 1.3;
-  min-height: 1.3em;
-  opacity: 0.92;
-}
-
-.general[data-estado="ok"] { background: var(--cartel-ok); }
-.general[data-estado="fallando"] { background: var(--cartel-fallando); }
-.general[data-estado="caido"] { background: var(--cartel-caido); }
-.general[data-estado="sin_internet"] { background: var(--cartel-sin-internet); }
-.general[data-estado="no_mide"] { background: var(--cartel-no-mide); }
-
-/* --- Tarjetas --------------------------------------------------------------- */
-
-.sistemas {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  grid-auto-rows: minmax(0, 1fr);
-  gap: 10px;
-  min-height: 0;
-  transition: opacity var(--cambio);
-}
-
-.tarjeta {
-  --color: var(--sin-dato);
-  min-height: 0;
-  overflow: hidden;
-  box-sizing: border-box;
-  padding: 10px 16px 12px;
-  border-radius: 14px;
-  border-left: 10px solid var(--color);
-  background: var(--tarjeta);
-  display: grid;
-  grid-template-rows: auto auto auto 1fr auto;
-  transition: border-color var(--cambio);
-}
-
-.tarjeta[data-estado="ok"] { --color: var(--ok); }
-.tarjeta[data-estado="fallando"] { --color: var(--fallando); }
-.tarjeta[data-estado="caido"] { --color: var(--caido); }
-
-.tarjeta p,
-.tarjeta h2 {
-  margin: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.nombre {
-  font-size: 22px;
-  font-weight: 500;
-  color: var(--tenue);
-}
-
-.estado {
-  font-size: 32px;
-  font-weight: 700;
-  line-height: 1.2;
-  color: var(--color);
-  transition: color var(--cambio);
-}
-
-.detalle {
-  font-size: 18px;
-}
-
-.hace {
-  font-size: 15px;
-  color: var(--tenue);
-}
-
-.historial {
+  width: 1024px;
+  height: 600px;
+  padding-top: 26px;
   display: flex;
-  gap: 3px;
-  height: 12px;
-  align-self: end;
+  flex-direction: column;
 }
 
-.historial[hidden] {
+/* --- Encabezado ------------------------------------------------------------- */
+
+.head {
+  display: flex;
+  align-items: flex-end;
+  gap: 24px;
+  padding: 0 var(--pad-x) 22px;
+}
+
+/* El resumen usa todo el ancho que deja el reloj; si no entra, se corta al
+   final, donde van los tramos menos importantes. */
+.head > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.brand {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.32em;
+  color: var(--brand);
+  margin-bottom: 8px;
+}
+
+.summary {
+  font-size: 30px;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.summary .sep,
+.summary .sub { color: var(--faint); }
+.summary .bad { color: var(--down); }
+.summary .warn { color: var(--warn); }
+.summary .meh { color: var(--muted); }
+
+.head-right {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 26px;
+}
+
+.net {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+  padding-bottom: 7px;
+}
+
+.net[data-state="caido"] { color: var(--down); }
+
+.clock {
+  font-size: 50px;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.net .dot { background: var(--none); }
+.net[data-state="ok"] .dot { background: var(--up); }
+.net[data-state="caido"] .dot { background: var(--down); }
+
+/* --- Filas ------------------------------------------------------------------ */
+
+.cols,
+.row {
+  display: grid;
+  grid-template-columns: var(--cols);
+  gap: 20px;
+  padding: 0 var(--pad-x);
+}
+
+.cols {
+  padding-bottom: 8px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.num { text-align: right; }
+
+.rows {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Regla Nocturne: 1 px que se desvanece 48 px en cada extremo (estática). */
+.row {
+  flex: 0 1 var(--row-h);
+  min-height: 0;
+  align-items: center;
+  background: linear-gradient(to right, transparent, var(--rule) 48px, var(--rule) calc(100% - 48px), transparent) no-repeat top / 100% 1px;
+}
+
+.name {
+  font-size: 21px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.state {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 5px;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row[data-state="ok"] .state { color: var(--up); }
+.row[data-state="fallando"] .state { color: var(--warn); }
+.row[data-state="caido"] .state { color: var(--down); }
+.row[data-state="sin_dato"] .state { color: var(--none); }
+
+/* Historial: una barra por chequeo, la más nueva a la derecha. */
+.hist {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 28px;
+}
+
+.hist[hidden] {
   display: flex;
   visibility: hidden;
 }
 
-.historial i {
+.hist i {
   flex: 1;
-  border-radius: 2px;
-  background: var(--historial-vacio);
+  height: 100%;
+  border-radius: 1px;
+  background: var(--up-bar);
 }
 
-.historial i.ok { background: var(--historial-ok); }
-.historial i.falla { background: var(--historial-falla); }
+.hist i.d { background: var(--down); }
+.hist i.n { background: var(--none-bar); height: 30%; }
 
-/* Aviso por cambio de estado: tres parpadeos del texto al pasar a "Caído". */
-.estado.avisando {
-  animation: aviso 0.8s ease-in-out 3;
+.lat,
+.upt { font-size: 17px; }
+
+.last {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.row[data-state="sin_dato"] .last { color: var(--none); }
+
+/* Sin conexión con la notebook: las filas quedan atenuadas con el último dato. */
+.desconectado .rows { opacity: 0.4; }
+
+/* Aviso al pasar a caído: tres parpadeos, a saltos (sin cuadros intermedios). */
+.state.avisando {
+  animation: aviso 0.8s steps(1) 3;
 }
 
 @keyframes aviso {
-  50% { opacity: 0.2; }
-}
-
-/* Sin conexión con la notebook: las tarjetas quedan atenuadas con el último dato. */
-.desconectado .sistemas { opacity: 0.4; }
-
-/* --- Pie -------------------------------------------------------------------- */
-
-.pie {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 15px;
-  color: var(--tenue);
-}
-
-.modo {
-  margin-left: auto;
-  color: var(--fallando);
-}
-
-/* Animación constante mínima, para medir: un punto que late. */
-.latido {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--ok);
-  opacity: 0.6;
-}
-
-.activo .latido {
-  animation: latido 1.6s ease-in-out infinite;
-}
-
-@keyframes latido {
-  50% { opacity: 0.15; }
-}
-
-/* --- Sin movimiento --------------------------------------------------------- */
-
-.quieto *,
-.quieto *::before,
-.quieto *::after {
-  animation: none !important;
-  transition: none !important;
+  50% { visibility: hidden; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation: none !important;
-    transition: none !important;
-  }
+  .state.avisando { animation: none; }
 }

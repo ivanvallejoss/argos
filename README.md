@@ -55,17 +55,17 @@ servidor de la casa                                   tailscale serve (HTTPS)
 
 Gatus agrupa los chequeos, y argos entiende dos grupos:
 
-- **`sistemas`:** una tarjeta por chequeo, en orden alfabético por nombre. Puede ser HTTP, ping, TCP o cualquier
+- **`sistemas`:** una fila por chequeo, en orden alfabético por nombre. Puede ser HTTP, ping, TCP o cualquier
   tipo que soporte Gatus.
 - **`control`:** chequeos hacia afuera de la red local. Si fallan todos, el panel muestra "Se cortó internet en
   casa" y no da los sistemas por caídos. Conviene que sean de dos proveedores distintos y que ninguno comparta
   infraestructura con tus sistemas (por ejemplo, no usar Cloudflare de control si tus sitios están detrás de
   Cloudflare).
 - **`dominios`:** vencimiento de dominios con `[DOMAIN_EXPIRATION]`, cada 24 horas (Gatus no permite menos de 5
-  minutos para esta condición, ni correr a una hora fija). No tienen tarjeta: aparecen en el cartel general solo
-  cuando el chequeo falla. Va el dominio registrado, sin subdominios, porque Gatus le pregunta al registro por el
-  nombre exacto de la URL. Conviene que el chequeo tenga el mismo nombre que el sistema, porque así aparece en el
-  cartel.
+  minutos para esta condición, ni correr a una hora fija). No tienen fila: aparecen en el resumen del encabezado
+  solo cuando el chequeo falla. Va el dominio registrado, sin subdominios, porque Gatus le pregunta al registro por
+  el nombre exacto de la URL. Conviene que el chequeo tenga el mismo nombre que el sistema, porque así aparece en el
+  resumen.
 
 No uses `connectivity` de Gatus: cuando detecta que no hay internet saltea todas las mediciones, y el panel no
 podría distinguir "sin internet" de "Gatus trabado".
@@ -200,14 +200,9 @@ Después de editar la política hay que guardarla en la consola: sin guardar, la
 
 ### Medir el costo de las animaciones
 
-En pantallas con poco hardware conviene medir antes de agregar movimiento. La página tiene dos modos, para abrir en
-una pestaña común (la app siempre abre `/`):
-
-- `/?medir=quieto`: sin animaciones ni transiciones.
-- `/?medir=animado`: el punto del pie late sin parar.
-
-Con el mismo brillo y la batería en un nivel parecido, se registra temperatura y corriente unos 20–30 minutos en
-cada modo y se comparan las medianas. En Android, desde Termux con Termux:API:
+En pantallas con poco hardware conviene medir antes de agregar movimiento. Con el mismo brillo y la batería en un
+nivel parecido, se registra temperatura y corriente unos 20–30 minutos con la página quieta y otros tantos con la
+animación, y se comparan las medianas. En Android, desde Termux con Termux:API:
 
 ```sh
 termux-wake-lock
@@ -220,36 +215,47 @@ termux-wake-unlock
 
 ## Cómo se lee el panel
 
-Tarjetas de los sistemas:
+Una fila por sistema, con su estado:
 
 | Estado | Cuándo |
 |---|---|
-| Funciona | la última medición salió bien |
-| Con fallas | falló la última, todavía no son 3 seguidas (por ejemplo: lento, o un corte de un minuto) |
-| Caído | 3 fallas seguidas, unos 3 minutos |
-| Sin dato | no hay medición de los últimos 3 minutos, o se cortó internet en casa |
+| arriba | la última medición salió bien |
+| con fallas | falló la última, todavía no son 3 seguidas (por ejemplo: lento, o un corte de un minuto) |
+| caído | 3 fallas seguidas, unos 3 minutos |
+| sin datos | no hay medición de los últimos 3 minutos, o se cortó internet en casa |
 
-Cada tarjeta muestra el detalle de la última medición (código HTTP y tiempo, o "Sin respuesta"), hace cuánto fue,
-la disponibilidad de los últimos 7 días que calcula Gatus y el historial de las últimas 20 mediciones.
+Junto al estado va desde cuándo falla ("caído · hace 4 min"; si fallaron todas las mediciones del historial, "hace
+más de 30 min") o, sin datos, el motivo. Después vienen el historial de los últimos 30 chequeos (una barra por
+chequeo: verde salió bien, roja falló, gris corta sin medición), el tiempo de respuesta de la última medición si
+salió bien, la disponibilidad de los últimos 30 días que calcula Gatus (truncada a dos decimales) y hace cuánto fue
+el último chequeo.
 
-La tarjeta de la Notebook (el servidor que mide) no sale de un chequeo de Gatus (sería monitorearse a sí misma) y
-por eso no tiene historial.
-La arma argos: "Gatus al día" mientras Gatus tenga mediciones recientes, con la edad de la última; pasa a
-"Con fallas" si Gatus no responde o deja de medir.
+La fila de la Notebook (el servidor que mide) no sale de un chequeo de Gatus (sería monitorearse a sí misma) y por
+eso no tiene historial, latencia ni disponibilidad. La arma argos: "arriba" mientras Gatus tenga mediciones
+recientes, con la edad de la última; pasa a "con fallas" si Gatus no responde o deja de medir.
 
-Cartel general, en orden de prioridad:
+Resumen del encabezado, en orden de prioridad:
 
-1. **Sin conexión con la notebook**: la pantalla falló 2 pedidos seguidos. Lo decide la página.
-2. **La notebook no está midiendo**: Gatus no responde, o su última medición tiene más de 3 minutos.
-3. **Se cortó internet en casa**: fallaron todos los controles. Los sistemas pasan a "Sin dato".
-4. **Caído: …** / **Con fallas: …** de los sistemas.
-5. **Con fallas: dominio de …**, con los días que faltan. Si la consulta al registro no se pudo hacer (por ejemplo,
-   en un corte de internet), no se muestra como aviso: se vuelve a consultar en 24 horas.
-6. **Todo funciona**
+1. **Sin conexión con la notebook**: la pantalla falló 2 pedidos seguidos. Lo decide la página; las filas quedan
+   atenuadas con el último dato.
+2. **La notebook no mide**: Gatus no responde, o su última medición tiene más de 3 minutos.
+3. **Se cortó internet en casa**: fallaron todos los controles. Los sistemas pasan a "sin datos" y el indicador de
+   internet, a "Sin internet".
+4. **Sistemas caídos y con fallas**: el nombre si es uno solo ("*sistema* caído"), la cuenta si son más ("2 caídos").
+5. **Dominio de … vence en …**, solo si no hay sistemas caídos ni con fallas. Si la consulta al registro no se pudo
+   hacer (por ejemplo, en un corte de internet), no se muestra como aviso: se vuelve a consultar en 24 horas.
+6. Al final, los sistemas **sin datos**.
+7. **Todo arriba**, con la cuenta de filas.
 
-Movimiento: transiciones de color de 0,3 s solo cuando cambia un estado, y tres parpadeos del texto al pasar a
-"Caído", siempre activos. La única animación constante (el punto del pie) corre solo durante 2,5 minutos después de
-un toque (`INACTIVIDAD_MS` en `servicio/web/panel.js`).
+Con algún sistema caído, toda la pantalla vira a bordó. El tema claro va de 7 a 20 h según el reloj de la pantalla
+(`DIA_DESDE` y `DIA_HASTA` en `servicio/web/panel.js`), y cada 10 minutos el panel se corre hasta 4 px para que no
+quede marcado en la pantalla.
+
+Movimiento: los cambios de color son instantáneos y no hay animaciones constantes. Lo único que se anima son tres
+parpadeos del estado de una fila al pasar a "caído", siempre activos.
+
+La tipografía (Inter, licencia OFL) va embebida con la página en `servicio/web/fonts/`: la pantalla no pide nada
+fuera del servidor.
 
 Si la app se recarga con el servidor caído, una copia guardada de la página (service worker: solo la página, nunca
 los datos) muestra "Sin conexión" en vez del error del navegador. Y cuando se despliega una versión nueva de la
@@ -321,8 +327,8 @@ desarrollo:
 
 Lo que se instala a mano lo pisa el próximo push a `main`.
 
-- **Agregar un sistema:** una entrada en `gatus/config.yaml` con `group: sistemas` y push a `main`. La tarjeta
-  aparece sola.
+- **Agregar un sistema:** una entrada en `gatus/config.yaml` con `group: sistemas` y push a `main`. La fila
+  aparece sola; con más de 5, las filas se achican para entrar en la pantalla.
 - **Cambiar valores de `/etc/gatus/gatus.env`:** editar en el servidor y `sudo systemctl restart gatus` (Gatus
   relee `config.yaml` solo, pero las variables de entorno las lee al arrancar).
 - **Logs:** `journalctl -u gatus -u argos`. Gatus está en `WARN` para no escribir cada chequeo en el disco.
@@ -361,7 +367,7 @@ avanzó, el run no publica y lo dice en el log: lo publica el run del commit má
    una copia de lo anterior. Reinicia argos y después Gatus, y espera a que cada uno conteste en su puerto local.
    Si alguno no arranca, vuelve las dos piezas a la copia anterior y el run queda en rojo.
 4. `make smoke`, desde el runner y por `tailscale serve`: cada archivo de la página tiene que ser el del commit,
-   la Notebook tiene que decir "Gatus al día" y las tarjetas tienen que ser exactamente los sistemas de
+   la Notebook tiene que decir "Gatus al día" y las filas tienen que ser exactamente los sistemas de
    `gatus/config.yaml`. No revisa que los sistemas estén bien: un sistema caído no es una falla del deploy.
 
 ### Qué se pierde al publicar
@@ -511,6 +517,6 @@ actualiza: reinstalala como en "Preparar el servidor".
   `journalctl -u <servicio>` dice por qué no arrancó la nueva.
 - **Deploy, "la vuelta atrás no terminó bien":** revisalo a mano. Las copias anteriores están en
   `/var/lib/publicar-binario/argos/anterior/`.
-- **Smoke:** lo nuevo ya está publicado. Si faltan tarjetas, Gatus no está leyendo la config nueva
+- **Smoke:** lo nuevo ya está publicado. Si faltan filas, Gatus no está leyendo la config nueva
   (`journalctl -u gatus`). Para volver atrás: `git revert` del commit y push, que pasa por el mismo pipeline.
 - **A mano, como antes:** `make desplegar` y `make desplegar-config`.

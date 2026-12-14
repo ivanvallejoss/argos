@@ -5,11 +5,11 @@
 #   ssh -L 8080:127.0.0.1:8080 hp-g4-vallejos   →   http://localhost:8080
 #
 # Grupos que entiende argos:
-#   sistemas → una tarjeta por chequeo, en orden alfabético por nombre.
+#   sistemas → una fila por chequeo, en orden alfabético por nombre.
 #   control  → chequeos hacia afuera de casa. Si fallan todos, el panel muestra
 #              "Se cortó internet en casa" en vez de dar los sistemas por caídos.
-#   dominios → vencimiento de dominios, una vez por día. Sin tarjeta: aparecen en
-#              el cartel general solo cuando faltan menos de 15 días.
+#   dominios → vencimiento de dominios, una vez por día. Sin fila: aparecen en el
+#              resumen del encabezado solo cuando faltan menos de 15 días.
 #
 # Valores que no van al repo (/etc/gatus/gatus.env):
 #   VPS_IP      IP pública del VPS (está detrás de Cloudflare, mejor no publicarla)
@@ -132,7 +132,7 @@ endpoints:
   # después pide el sitio: si el sitio no responde, este chequeo igual sale bien.
   # Gatus exige un intervalo de 5 minutos o más para esta condición; no corre a
   # una hora fija, sino cada 24 h desde que arranca.
-  # El nombre de cada chequeo es el del sistema: así aparece en el cartel.
+  # El nombre de cada chequeo es el del sistema: así aparece en el resumen.
 
   - name: ivanvallejos.dev
     group: dominios

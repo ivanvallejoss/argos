@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -29,13 +30,13 @@ const (
 type reglas struct {
 	FallasParaCaido int           // fallas seguidas para pasar de "fallando" a "caído"
 	Vigencia        time.Duration // una medición más vieja que esto ya no cuenta
-	Historial       int           // cuántas mediciones muestra cada tarjeta
+	Historial       int           // cuántas mediciones muestra cada fila
 }
 
 var reglasPorDefecto = reglas{
 	FallasParaCaido: 3,               // con chequeos cada 60 s: unos 3 minutos
 	Vigencia:        3 * time.Minute, // tres intervalos de Gatus
-	Historial:       20,
+	Historial:       30,              // una barra por chequeo: la última media hora (Gatus guarda 100)
 }
 
 // lectura es lo último que el servicio sabe de Gatus.
@@ -44,7 +45,7 @@ type lectura struct {
 	gatusFallo  bool // el último pedido a Gatus no funcionó
 	leidaAlguna bool // hubo al menos una lectura buena desde que arrancó
 
-	// Disponibilidad de 7 días por clave de Gatus (0 a 1). Se lee aparte, cada
+	// Disponibilidad de 30 días por clave de Gatus (0 a 1). Se lee aparte, cada
 	// 5 minutos, y se suma al armar la respuesta.
 	disponibilidad map[string]float64
 }
@@ -58,21 +59,48 @@ type Respuesta struct {
 	Sistemas []Tarjeta `json:"sistemas"`
 }
 
+// General es el resumen del encabezado, ya redactado: tramos de texto con su
+// tono, que la página pinta separados por " · ".
 type General struct {
-	Estado  Estado `json:"estado"`
-	Titulo  string `json:"titulo"`
-	Detalle string `json:"detalle"`
+	Estado Estado  `json:"estado"`
+	Partes []Parte `json:"partes"`
 }
 
+type Parte struct {
+	Texto string `json:"texto"`
+	Tono  Tono   `json:"tono,omitempty"`
+}
+
+// Tono dice de qué color pinta la página un tramo del resumen.
+type Tono string
+
+const (
+	TonoNormal     Tono = ""
+	TonoCaido      Tono = "caido"
+	TonoFallando   Tono = "fallando"
+	TonoTenue      Tono = "tenue"      // sin datos
+	TonoSecundario Tono = "secundario" // lo que acompaña: "5 de 5", un motivo
+)
+
+// Tarjeta es una fila del panel.
 type Tarjeta struct {
-	Nombre    string `json:"nombre"`
-	Estado    Estado `json:"estado"`
-	Detalle   string `json:"detalle"`
-	HaceS     int    `json:"hace_s"`    // segundos desde la última medición; -1 si no hay
+	Nombre string `json:"nombre"`
+	Estado Estado `json:"estado"`
+	// La última medición ("HTTP 200 · 84 ms") o, sin dato, el motivo corto que
+	// la página muestra junto al estado ("medición vieja").
+	Detalle string `json:"detalle"`
+	HaceS   int    `json:"hace_s"` // segundos desde la última medición; -1 si no hay
+	// Tiempo de respuesta de la última medición, solo si funcionó; -1 si no.
+	LatenciaMs int `json:"latencia_ms"`
+	// Segundos desde la primera falla de la racha actual (con fallas o caído); -1
+	// en los demás estados. Si fallaron todas las mediciones leídas (una más que
+	// el historial), la racha empezó antes: DesdeMas avisa que es un mínimo.
+	DesdeS    int    `json:"desde_s"`
+	DesdeMas  bool   `json:"desde_mas,omitempty"`
 	Historial []bool `json:"historial"` // de la más vieja a la más nueva
-	// Porcentaje de chequeos exitosos en 7 días, truncado a un decimal para que
-	// 99,96% no se muestre como 100%. Ausente si Gatus no lo dio.
-	Disponibilidad7d *float64 `json:"disponibilidad_7d,omitempty"`
+	// Porcentaje de chequeos exitosos en 30 días, truncado a dos decimales para
+	// que 99,996% no se muestre como 100%. Ausente si Gatus no lo dio.
+	Disponibilidad30d *float64 `json:"disponibilidad_30d,omitempty"`
 }
 
 const nombreNotebook = "Notebook"
@@ -111,7 +139,7 @@ func calcular(l lectura, ahora time.Time, r reglas) Respuesta {
 	for _, ep := range sistemas {
 		t := tarjetaSistema(ep, internet, ahora, r)
 		if v, ok := l.disponibilidad[ep.Clave]; ok {
-			t.Disponibilidad7d = porcentajeTruncado(v)
+			t.Disponibilidad30d = porcentajeTruncado(v)
 		}
 		tarjetas = append(tarjetas, t)
 	}
@@ -158,29 +186,31 @@ func estadoInternet(controles []gatusEndpoint, ahora time.Time, r reglas) Estado
 }
 
 func tarjetaSistema(ep gatusEndpoint, internet Estado, ahora time.Time, r reglas) Tarjeta {
-	t := Tarjeta{Nombre: ep.Nombre, HaceS: -1, Historial: historial(ep.Resultados, r.Historial)}
+	t := Tarjeta{Nombre: ep.Nombre, HaceS: -1, LatenciaMs: -1, DesdeS: -1, Historial: historial(ep.Resultados, r.Historial)}
 	n := len(ep.Resultados)
 	if n == 0 {
-		t.Estado, t.Detalle = EstadoSinDato, "Sin mediciones todavía"
+		t.Estado, t.Detalle = EstadoSinDato, "todavía sin medir"
 		return t
 	}
 	ult := ep.Resultados[n-1]
-	t.HaceS = int(ahora.Sub(ult.Momento).Seconds())
-	if t.HaceS < 0 {
-		t.HaceS = 0
-	}
+	t.HaceS = max(0, int(ahora.Sub(ult.Momento).Seconds()))
 	switch {
 	case ahora.Sub(ult.Momento) > r.Vigencia:
-		t.Estado, t.Detalle = EstadoSinDato, "Medición vieja"
+		t.Estado, t.Detalle = EstadoSinDato, "medición vieja"
 	case internet == EstadoCaido:
-		t.Estado, t.Detalle = EstadoSinDato, "No se puede medir sin internet"
+		t.Estado, t.Detalle = EstadoSinDato, "sin internet"
 	case ult.Exito:
 		t.Estado, t.Detalle = EstadoOK, detalleMedicion(ult)
+		t.LatenciaMs = int(time.Duration(ult.Duracion).Milliseconds())
 	default:
 		t.Estado, t.Detalle = EstadoFallando, detalleMedicion(ult)
-		if fallasSeguidas(ep.Resultados) >= r.FallasParaCaido {
+		seguidas := fallasSeguidas(ep.Resultados)
+		if seguidas >= r.FallasParaCaido {
 			t.Estado = EstadoCaido
 		}
+		primera := ep.Resultados[n-seguidas]
+		t.DesdeS = max(0, int(ahora.Sub(primera.Momento).Seconds()))
+		t.DesdeMas = seguidas == n && n > r.Historial
 	}
 	return t
 }
@@ -189,7 +219,7 @@ func tarjetaSistema(ep gatusEndpoint, internet Estado, ahora time.Time, r reglas
 // misma): la arma argos según si Gatus tiene mediciones recientes. "Hace"
 // muestra la edad de la última medición de Gatus, de cualquier chequeo.
 func tarjetaNotebook(l lectura, mide bool, ultimaMedicion, ahora time.Time) Tarjeta {
-	t := Tarjeta{Nombre: nombreNotebook, Estado: EstadoOK, Detalle: "Gatus al día", HaceS: -1, Historial: []bool{}}
+	t := Tarjeta{Nombre: nombreNotebook, Estado: EstadoOK, Detalle: "Gatus al día", HaceS: -1, LatenciaMs: -1, DesdeS: -1, Historial: []bool{}}
 	if !ultimaMedicion.IsZero() {
 		t.HaceS = max(0, int(ahora.Sub(ultimaMedicion).Seconds()))
 	}
@@ -208,45 +238,74 @@ func motivoNoMide(l lectura) string {
 	return "Gatus no está midiendo"
 }
 
+// estadoGeneral redacta el resumen del encabezado. Orden: la notebook no mide,
+// corte de internet, sistemas caídos y con fallas (o, si no hay, dominios por
+// vencer), y al final los sistemas sin datos.
 func estadoGeneral(l lectura, mide bool, internet Estado, tarjetas []Tarjeta, dominios []avisoDominio) General {
 	if !mide {
-		return General{EstadoNoMide, "La notebook no está midiendo", motivoNoMide(l)}
+		return General{EstadoNoMide, []Parte{{"La notebook no mide", TonoFallando}, {motivoNoMide(l), TonoSecundario}}}
 	}
 	if internet == EstadoCaido {
-		return General{EstadoSinInternet, "Se cortó internet en casa", "Los sistemas no se pueden medir desde acá"}
+		return General{EstadoSinInternet, []Parte{{"Se cortó internet en casa", TonoNormal}, {"no se puede medir", TonoSecundario}}}
 	}
-	var caidos, fallando []string
-	conDato := 0
+	var caidos, fallando, sinDato []string
+	sistemas := 0
 	for _, t := range tarjetas {
 		if t.Nombre == nombreNotebook {
 			continue
 		}
+		sistemas++
 		switch t.Estado {
 		case EstadoCaido:
 			caidos = append(caidos, t.Nombre)
 		case EstadoFallando:
 			fallando = append(fallando, t.Nombre)
-		}
-		if t.Estado != EstadoSinDato {
-			conDato++
+		case EstadoSinDato:
+			sinDato = append(sinDato, t.Nombre)
 		}
 	}
+
+	estado := EstadoOK
+	var partes []Parte
 	switch {
-	case len(caidos) > 0:
-		detalle := ""
-		if len(fallando) > 0 {
-			detalle = "Con fallas: " + strings.Join(fallando, ", ")
+	case len(caidos) > 0 || len(fallando) > 0:
+		if len(caidos) > 0 {
+			estado = EstadoCaido
+			partes = append(partes, Parte{resumir(caidos, "caído", "caídos"), TonoCaido})
+		} else {
+			estado = EstadoFallando
 		}
-		return General{EstadoCaido, "Caído: " + strings.Join(caidos, ", "), detalle}
-	case len(fallando) > 0:
-		return General{EstadoFallando, "Con fallas: " + strings.Join(fallando, ", "), "Confirmando con las próximas mediciones"}
+		if len(fallando) > 0 {
+			partes = append(partes, Parte{resumir(fallando, "con fallas", "con fallas"), TonoFallando})
+		}
 	case len(dominios) > 0:
 		// Debajo de los sistemas: un dominio por vencer da días de margen.
-		return generalDominios(dominios)
-	case conDato == 0:
-		return General{EstadoSinDato, "Esperando mediciones", ""}
+		estado = EstadoFallando
+		partes = partesDominios(dominios)
 	}
-	return General{EstadoOK, "Todo funciona", ""}
+	if len(sinDato) > 0 {
+		if len(partes) == 0 && len(sinDato) == sistemas {
+			return General{EstadoSinDato, []Parte{{"Esperando mediciones", TonoTenue}}}
+		}
+		if estado == EstadoOK {
+			estado = EstadoSinDato
+		}
+		partes = append(partes, Parte{resumir(sinDato, "sin datos", "sistemas sin datos"), TonoTenue})
+	}
+	if len(partes) == 0 {
+		total := strconv.Itoa(len(tarjetas))
+		return General{EstadoOK, []Parte{{"Todo arriba", TonoNormal}, {total + " de " + total, TonoSecundario}}}
+	}
+	return General{estado, partes}
+}
+
+// resumir nombra al sistema si es uno solo, y si no, los cuenta:
+// "bottero caído", "2 caídos".
+func resumir(nombres []string, uno, varios string) string {
+	if len(nombres) == 1 {
+		return nombres[0] + " " + uno
+	}
+	return strconv.Itoa(len(nombres)) + " " + varios
 }
 
 // detalleMedicion describe la última medición sin exponer errores ni
@@ -281,9 +340,9 @@ func historial(rs []gatusResultado, max int) []bool {
 	return h
 }
 
-// porcentajeTruncado pasa una fracción (0 a 1) a porcentaje con un decimal,
+// porcentajeTruncado pasa una fracción (0 a 1) a porcentaje con dos decimales,
 // siempre hacia abajo.
 func porcentajeTruncado(fraccion float64) *float64 {
-	v := math.Floor(fraccion*1000+1e-9) / 10
+	v := math.Floor(fraccion*10000+1e-9) / 100
 	return &v
 }
